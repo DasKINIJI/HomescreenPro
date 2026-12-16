@@ -95,7 +95,6 @@ function merge(def, val) {
 }
 
 export const settings = merge(DEFAULTS, load(KEY, {}));
-if (!settings.riot.riotId) settings.riot.riotId = '';
 // neue Widgets aus spaeteren Versionen ergaenzen
 for (const id of Object.keys(WIDGETS)) {
   if (!settings.layout.find((w) => w.id === id)) settings.layout.push({ id, size: NEW_SIZES[id] || 'm', on: true });

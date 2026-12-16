@@ -120,6 +120,24 @@ Kostenlos gibt es bei Groq etwa 300 Befehle am Tag. Ist das Limit erreicht oder 
 
 **Datenschutz:** Das Aktivierungswort erkennt Windows direkt auf dem PC. Ohne KI-Gehirn bleibt alles auf dem PC. Mit KI-Gehirn geht nur der erkannte Satz als Text an den Anbieter, nie eine Aufnahme.
 
+## 4d. Neu in Version 1.3
+
+**Jarvis-Gedächtnis und Erinnerungen:** Sag „Merk dir, dass ich dienstags mit Max spiele“ oder „Erinnere mich jeden Dienstag um 19 Uhr ans Zocken mit Max“. Jarvis sagt die Erinnerung zur Uhrzeit laut an. Alles Gemerkte und alle Erinnerungen siehst und löschst du unter Einstellungen → Jarvis & Mikrofon.
+
+**Morgen-Briefing:** Beim ersten Mal am Tag (5 bis 13 Uhr), sobald du am PC sitzt, sagt Jarvis Wetter, Termine, Erinnerungen und Aufgaben an. Jederzeit auch mit „Jarvis, Briefing“. Jarvis muss dafür eingeschaltet sein.
+
+**Game-Modus:** Startet ein Spiel aus deinen Spiele-Kacheln, gehen Effekte und Animationen aus und Hintergrund-Abfragen pausieren. Auf Wunsch startet er Discord und Spotify, wechselt das Profil oder schaltet auf die Mini-Leiste. Einstellungen → Game-Modus & Mini-Leiste.
+
+**Mini-Leiste:** Neuer Knopf oben rechts (zwei Pfeile nach innen) oder „Jarvis, Mini-Modus“: schmale Leiste mit Uhr, Musik und CPU/RAM/GPU am oberen oder unteren Rand. Zurück mit dem Knopf rechts in der Leiste.
+
+**Discord per Sprache:** „Discord stumm“, „Discord Ton aus“, „Verlass den Sprachkanal“. Einmalig in Discord → Einstellungen → Tastenbelegung drei Kürzel eintragen (stehen unter Einstellungen → Sound-Pad & Discord).
+
+**Sound-Pad:** Widget mit Sound-Kacheln. Sounds hinzufügen unter Einstellungen → Sound-Pad & Discord. Für den Discord-Sprachchat das kostenlose VB-CABLE nutzen (Anleitung steht dort).
+
+**Freunde:** Widget, das zeigt, was deine Freunde gerade spielen. Einer erstellt unter Einstellungen → Freunde einen Gruppen-Code und schickt ihn an die anderen. Geteilt werden nur Name und Spiel, verschlüsselt mit dem Code. Standardmäßig aus.
+
+**Sicherung:** Einmal am Tag automatisch in den Ordner „Homescreen-Sicherung“ in deinem OneDrive (dann liegt sie kostenlos auch in der Cloud), sonst in Dokumente. Wiederherstellen mit einem Klick unter Einstellungen → Sichern & Teilen.
+
 ## 5. Sicherung
 
 Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei.

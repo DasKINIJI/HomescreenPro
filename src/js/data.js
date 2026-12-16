@@ -77,6 +77,7 @@ async function pollDiscord() {
     const res = await invoke('process_running', { names });
     state.discord.running = !!res?.[0];
     games.forEach((g, i) => { state.running[g.id] = res.slice(ranges[i][0], ranges[i][1]).some(Boolean); });
+    emit('running');
     // Spielzeit mitzaehlen (nur Luecken bis 2 Minuten, sonst war der PC aus/im Ruhezustand)
     const now = Date.now();
     const gap = (now - lastTrack) / 1000;
@@ -194,6 +195,7 @@ export const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(
 
 // ---------- Netzwerk, Ping, Temperaturen, Audio ----------
 async function pollNet() {
+  if (state.gaming) return;
   try {
     state.net = await invoke('net_stats');
     if (state.net) { state.netHistory.push(state.net); if (state.netHistory.length > 60) state.netHistory.shift(); }
@@ -201,6 +203,7 @@ async function pollNet() {
   } catch { /* ignorieren */ }
 }
 async function pollPing() {
+  if (state.gaming) return;
   try {
     state.ping = await invoke('ping', { host: settings.pingHost || '1.1.1.1' });
     state.pingHistory.push(state.ping); if (state.pingHistory.length > 60) state.pingHistory.shift();
@@ -329,6 +332,7 @@ export async function loadLeague() {
 
 // ---------- Twitch / YouTube live ----------
 export async function loadStreams() {
+  if (state.gaming) return;
   const out = [];
   for (const raw of settings.streamers) {
     const s = raw.trim(); if (!s) continue;

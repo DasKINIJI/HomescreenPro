@@ -39,6 +39,15 @@ export const TOOLS = [
   { name: 'window', description: 'Steuert das Homescreen-Fenster.', params: { action: E('Aktion', ['minimize', 'fullscreen_on', 'fullscreen_off', 'quit']) }, required: ['action'] },
   { name: 'pc_power', description: 'PC sperren, herunterfahren, neu starten oder in den Energiesparmodus schicken. Der Nutzer muss das danach noch bestätigen.', params: { action: E('Aktion', ['lock', 'shutdown', 'restart', 'sleep']) }, required: ['action'] },
   { name: 'weather', description: 'Sagt das Wetter am Wohnort des Nutzers.', params: { day: E('Tag', ['today', 'tomorrow']) }, required: ['day'] },
+  { name: 'remember', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. "spielt dienstags mit Max", "Lieblingsspiel ist Valorant").', params: { fact: S('string', 'Die Information als kurzer Satz') }, required: ['fact'] },
+  { name: 'forget', description: 'Vergisst eine gemerkte Information.', params: { what: S('string', 'Stichwort der Information') }, required: ['what'] },
+  { name: 'reminder', description: 'Legt eine Erinnerung an, die Jarvis zur Uhrzeit laut ansagt. Wiederholt an Wochentagen oder einmalig an einem Datum.', params: { text: S('string', 'Woran erinnert werden soll'), time: S('string', 'Uhrzeit HH:MM'), weekdays: { type: 'array', items: { type: 'string' }, description: 'Wochentage für wiederholte Erinnerungen, z. B. ["dienstag"]. Leer für einmalig.' }, date: S('string', 'Datum JJJJ-MM-TT für einmalige Erinnerungen') }, required: ['text', 'time'] },
+  { name: 'discord', description: 'Discord-Sprachchat: Mikrofon stumm/an (umschalten), Ton aus/an (umschalten) oder Sprachkanal verlassen.', params: { action: E('Aktion', ['mute', 'deafen', 'leave']) }, required: ['action'] },
+  { name: 'sound', description: 'Spielt einen Sound aus dem Sound-Pad.', params: { name: S('string', 'Name des Sounds') }, required: ['name'] },
+  { name: 'mode', description: 'Mini-Modus (schmale Leiste am Bildschirmrand) oder Game-Modus an/aus.', params: { action: E('Aktion', ['mini_on', 'mini_off', 'game_on', 'game_off']) }, required: ['action'] },
+  { name: 'friends', description: 'Sagt, welche Freunde gerade online sind und was sie spielen.', params: {}, required: [] },
+  { name: 'today', description: 'Liest Termine und Erinnerungen für heute vor (full=true: komplettes Tages-Briefing mit Wetter und Aufgaben).', params: { full: S('boolean', 'Komplettes Briefing') }, required: [] },
+  { name: 'backup', description: 'Erstellt sofort eine Sicherung aller Einstellungen und Notizen.', params: {}, required: [] },
   { name: 'web_search', description: 'Öffnet eine Google-Suche im Browser.', params: { query: S('string', 'Suchbegriff') }, required: ['query'] },
 ];
 
@@ -93,7 +102,7 @@ async function callGemini(model, key, system, history) {
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-    tools: [{ functionDeclarations: TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: schema(t) })) }],
+    tools: [{ functionDeclarations: TOOLS.map((t) => ({ name: t.name, description: t.description, ...(Object.keys(t.params).length ? { parameters: schema(t) } : {}) })) }],
     generationConfig: { temperature: 0.3, maxOutputTokens: 1024 },
   };
   const r = await post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, body);

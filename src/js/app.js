@@ -7,10 +7,13 @@ import { applyEffect, currentSeason, activeEffect, SEASONS } from './effects.js'
 import { WIDGET_IMPL, esc, weatherInfo, isoWeek } from './widgets.js';
 import { WIDGETS2 } from './widgets2.js';
 import { WIDGETS3 } from './widgets3.js';
+import { WIDGETS4 } from './widgets4.js';
+import { initFeatures, setMini } from './features.js';
+import { initFriends } from './friends.js';
 import { applyBackground } from './background.js';
 import { startPolling2, getApps } from './data2.js';
 import { setFocus } from './focus.js';
-Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3);
+Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3, WIDGETS4);
 import { initSettings, open as openSettingsModal, BACKGROUNDS, prettyKey } from './settings.js';
 import { toast } from './ui.js';
 import { initJarvis } from './jarvis.js';
@@ -586,6 +589,8 @@ function init() {
   $('#hideBtn').title = `Ausblenden (${prettyKey(settings.shortcut)})`;
   $('#hideBtn').onclick = () => (isApp ? invoke('hide_window') : toast('Nur im Programm verfügbar'));
   $('#editBtn').onclick = () => setEditing(!editing);
+  $('#miniBtn').innerHTML = icon('shrink');
+  $('#miniBtn').onclick = () => setMini(true);
   $('#minBtn').innerHTML = icon('minus');
   $('#minBtn').onclick = () => (isApp ? invoke('minimize_window') : toast('Nur im Programm verfügbar'));
   const drawFs = () => {
@@ -660,6 +665,11 @@ function init() {
   }
   startPolling();
   startPolling2();
+  initFeatures({
+    profile: (name) => { const p = settings.profiles.find((x) => x.name.toLowerCase() === String(name).toLowerCase()); if (!p) return false; switchProfile(p.id); return true; },
+  });
+  initFriends();
+  window.__setMini = setMini;
   if (isApp && settings.autoUpdate) setTimeout(() => checkForUpdate(false), 8000);
 }
 

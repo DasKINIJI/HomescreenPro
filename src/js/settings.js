@@ -10,6 +10,9 @@ import { saveBgFile, applyBackground } from './background.js';
 import { toast, setSettingsOpener } from './ui.js';
 import { esc } from './widgets.js';
 import * as JV from './jarvis.js';
+import * as FX from './features.js';
+import { newCode, validCode, friendsChanged } from './friends.js';
+import { emit } from './data.js';
 
 export const ACCENTS = [
   ['Lila', '#7c6cff'], ['Violett', '#a855f7'], ['Blau', '#3b82f6'], ['Eisblau', '#38bdf8'], ['Türkis', '#14b8a6'],
@@ -49,6 +52,9 @@ const TABS = {
   valorant: { name: 'Valorant', icon: 'target' },
   jarvis: { name: 'Jarvis & Mikrofon', icon: 'mic' },
   focus: { name: 'Fokus-Modus', icon: 'focus' },
+  gaming: { name: 'Game-Modus & Mini-Leiste', icon: 'gamepad' },
+  soundpad: { name: 'Sound-Pad & Discord', icon: 'volume' },
+  friends: { name: 'Freunde', icon: 'users' },
   gallery: { name: 'Screenshots', icon: 'image' },
   streams: { name: 'Live-Streams', icon: 'tv' },
   updates: { name: 'Updates', icon: 'refresh' },
@@ -173,6 +179,13 @@ function show(tab) {
         + row('Stimmhöhe', '', `<input type="range" id="jvPitch" min="0.5" max="1.5" step="0.05" value="${j.pitch}" style="width:200px">`)
         + row('Signalton', 'Kurzer Ton, wenn Jarvis zuhört.', `<label class="switch"><input type="checkbox" id="jvChime" ${j.chime ? 'checked' : ''}><span></span></label>`)
         + row('Ausprobieren', 'Oder Strg + Umschalt + J drücken bzw. Rechtsklick auf „' + esc(j.wake || 'Jarvis') + '“: Dann hört er ohne Aktivierungswort zu.', `<button class="btn" id="jvSay">${icon('play')} Stimme testen</button> <button class="btn primary" id="jvTalk">${icon('mic')} Jetzt sprechen</button>`)
+        + `<div class="section-label">Morgen-Briefing, Gedächtnis & Erinnerungen</div>`
+        + row('Morgen-Briefing', 'Beim ersten Mal am Tag (zwischen 5 und 13 Uhr), wenn du am PC sitzt: Jarvis sagt Wetter, Termine, Erinnerungen und Aufgaben an. Jederzeit auch mit „Jarvis, Briefing“.', `<label class="switch"><input type="checkbox" id="jvBrief" ${settings.briefing.enabled ? 'checked' : ''}><span></span></label> <button class="btn small" id="jvBriefTry">${icon('play')} Jetzt</button>`)
+        + `<div class="help">Sag z. B. <b>„Merk dir, dass ich dienstags mit Max spiele“</b> oder <b>„Erinnere mich jeden Dienstag um 19 Uhr ans Zocken mit Max“</b>. Mit KI-Gehirn klappt das auch in freien Sätzen.</div>`
+        + `<b style="font-size:13px">Das hat Jarvis sich gemerkt</b><div class="mem-list" id="jvMem"></div>`
+        + `<div class="add-row" style="margin-top:6px"><input class="grow" id="jvMemNew" placeholder="z. B. Mein Lieblingsspiel ist Valorant"><button class="btn small primary" id="jvMemAdd">${icon('plus')} Merken</button></div>`
+        + `<b style="font-size:13px;display:block;margin-top:14px">Erinnerungen</b><div class="mem-list" id="jvRem"></div>`
+        + `<div class="add-row" style="margin-top:6px"><input class="grow" id="jvRemText" placeholder="Woran?"><select class="input" id="jvRemDay" style="width:150px"><option value="once">Einmalig (nächstes Mal)</option><option value="daily">Täglich</option>${FX.WEEKDAYS.map((d, i) => `<option value="${i}">Jeden ${d[0].toUpperCase() + d.slice(1)}</option>`).join('')}</select><input type="time" class="input" id="jvRemTime" value="18:00" style="width:110px"><button class="btn small primary" id="jvRemAdd">${icon('plus')}</button></div>`
         + `<div class="section-label">KI-Gehirn (versteht freie Sätze)</div>`
         + `<div class="help">Ohne KI versteht Jarvis nur feste Befehle („Öffne Elden Ring“). Mit KI-Gehirn kannst du ganz normal reden („Mach mal was Ruhiges von Linkin Park an und stell einen Timer auf 10 Minuten“), und er beantwortet auch Fragen. Die KI läuft im Internet beim Anbieter, dein PC wird dadurch nicht langsamer. <b>Groq und Gemini sind kostenlos</b> (mit Tageslimit). Ist das Limit erreicht oder kein Internet da, nimmt Jarvis automatisch die festen Befehle.</div>`
         + row('Gehirn', 'Automatisch = der erste Anbieter, für den unten ein Schlüssel eingetragen ist.', `<select class="input" id="jvBrain">
@@ -203,6 +216,60 @@ function show(tab) {
         + row('Discord-Leiste rechts ausblenden', 'Zeigt stattdessen „Fokus-Modus aktiv“.', `<label class="switch"><input type="checkbox" data-fk="hidePanel" ${settings.focus.hidePanel ? 'checked' : ''}><span></span></label>`)
         + `<div class="help">Discord selbst wird dabei nicht verändert. Der Homescreen schaltet nur Windows-Funktionen um (Nicht stören und den Lautstärkemixer). Nach der Fokus-Runde ist alles wieder wie vorher.</div>`;
       break;
+    case 'gaming': {
+      const gm = settings.gamemode;
+      const gsw = (k, title, sub) => row(title, sub, `<label class="switch"><input type="checkbox" data-gm="${k}" ${gm[k] ? 'checked' : ''}><span></span></label>`);
+      html = head('Game-Modus & Mini-Leiste', 'Sobald ein Spiel aus deinen Spiele-Kacheln läuft, stellt sich der Homescreen automatisch aufs Zocken ein. Danach ist alles wieder wie vorher.')
+        + gsw('enabled', 'Game-Modus automatisch', 'Erkennt laufende Spiele wie bei der Spielzeit (sicher für Vanguard, es wird nur die Prozessliste gelesen).')
+        + gsw('calm', 'Effekte und Animationen aus', 'Schnee, Blüten und Animationen pausieren, damit das Spiel die volle Leistung bekommt.')
+        + gsw('pausePolls', 'Hintergrund-Abfragen pausieren', 'Netzwerk, Ping und Live-Streams werden während des Spiels nicht abgefragt.')
+        + gsw('mini', 'Zur Mini-Leiste wechseln', 'Der Homescreen wird zur schmalen Leiste mit Uhr, Musik und CPU.')
+        + gsw('startDiscord', 'Discord starten', 'Falls Discord noch nicht läuft.')
+        + gsw('startSpotify', 'Spotify starten', 'Falls Spotify noch nicht läuft.')
+        + row('Profil wechseln', 'Zum Beispiel auf „Gaming“. Nach dem Spiel kommt das vorherige Profil zurück.', `<select class="input" id="gmProfile"><option value="">Nicht wechseln</option>${settings.profiles.map((p) => `<option value="${esc(p.name)}" ${gm.profile === p.name ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`)
+        + `<div class="help">Wird ein Spiel nicht erkannt? In den Einstellungen unter <b>Spiele</b> beim Spiel den Prozessnamen eintragen (z. B. <code>VALORANT.exe</code>).</div>`
+        + `<div class="section-label">Mini-Leiste</div>`
+        + row('Position', 'Wo die schmale Leiste erscheint.', `<select class="input" id="miniEdge"><option value="top" ${settings.mini.edge === 'top' ? 'selected' : ''}>Oben</option><option value="bottom" ${settings.mini.edge === 'bottom' ? 'selected' : ''}>Unten (über der Taskleiste)</option></select>`)
+        + row('Jetzt ausprobieren', 'Zurück geht es mit dem Pfeil-Knopf rechts in der Leiste oder per Sprache: „Mini-Modus aus“.', `<button class="btn" id="miniTry">${icon('shrink')} Mini-Leiste zeigen</button>`)
+        + `<div class="help">Die Leiste bleibt über anderen Fenstern. Über Spielen im exklusiven Vollbild kann Windows sie nicht anzeigen, im „Randlosen Fenster“-Modus des Spiels schon.</div>`;
+      break;
+    }
+    case 'soundpad': {
+      const sp = settings.soundpad, dk = settings.discordKeys;
+      html = head('Sound-Pad & Discord', 'Sounds und Memes per Klick oder Sprache abspielen und Discord per Sprache steuern.')
+        + `<div class="section-label">Sounds</div>`
+        + `<div class="mem-list">${sp.sounds.map((x, i) => `<div class="mem-item"><input class="input" style="width:52px;text-align:center" data-se="${i}" value="${esc(x.emoji || '🔊')}" maxlength="4"><input class="input grow" data-sn="${i}" value="${esc(x.name)}"><button class="icon-btn" data-sp="${i}" title="Abspielen">${icon('play')}</button><button class="icon-btn" data-sd="${i}" title="Löschen">${icon('trash')}</button></div>`).join('') || '<div class="help" style="margin:0">Noch keine Sounds.</div>'}</div>
+          <div class="add-row" style="margin-top:8px"><label class="btn primary">${icon('plus')} Sound-Dateien hinzufügen<input type="file" id="spAdd" accept=".mp3,.wav,.ogg,.flac,audio/*" multiple hidden></label><span class="muted" style="font-size:12px">MP3, WAV, OGG oder FLAC, bis 15 MB</span></div>`
+        + row('Ausgabegerät', 'Wohin die Sounds gespielt werden. Für Discord: „CABLE Input“ (siehe Anleitung unten).', `<select class="input" id="spDev"><option value="">Standard-Lautsprecher</option></select>`)
+        + row('Selbst mithören', 'Spielt den Sound zusätzlich auf deinen normalen Lautsprechern/Kopfhörern.', `<label class="switch"><input type="checkbox" id="spMon" ${sp.monitor ? 'checked' : ''}><span></span></label>`)
+        + row('Lautstärke', '', `<input type="range" id="spVol" min="0.1" max="1.5" step="0.05" value="${sp.volume}" style="width:200px">`)
+        + `<div class="help"><b>Sounds im Discord-Sprachchat (einmalig einrichten):</b><br>
+            1. Das kostenlose Programm <b>VB-CABLE</b> von <code>vb-audio.com/Cable</code> installieren und den PC neu starten.<br>
+            2. Oben als Ausgabegerät <b>„CABLE Input“</b> wählen, „Selbst mithören“ anlassen.<br>
+            3. Windows-Einstellungen → System → Sound → dein Mikrofon → Eigenschaften → <b>„Mithören“</b> (bzw. Systemsteuerung → Aufnahme → Mikrofon → Abhören → „Dieses Gerät als Wiedergabequelle verwenden“) → Wiedergabe über <b>CABLE Input</b>.<br>
+            4. In Discord → Einstellungen → Sprache & Video → Eingabegerät <b>„CABLE Output“</b>.<br>
+            Jetzt hören deine Freunde deine Stimme und die Sounds. Tipp: Discord hat auch ein eigenes Soundboard.</div>`
+        + `<div class="section-label">Discord per Sprache</div>`
+        + `<div class="help" style="margin-top:0">Jarvis versteht „Discord stumm“, „Discord Ton aus“ und „Verlass den Sprachkanal“. Dafür drückt er Tastenkürzel, die du <b>einmal in Discord einträgst</b>:<br>
+            Discord → Einstellungen (Zahnrad) → <b>Tastenbelegung</b> → „Tastenbelegung hinzufügen“ → Aktion wählen → ins Feld klicken und die Tasten drücken:</div>`
+        + row('Stummschalten (an/aus)', 'Discord-Aktion: „Stummschalten umschalten“', `<input class="input" data-dk="mute" value="${esc(dk.mute)}">`)
+        + row('Ton aus (an/aus)', 'Discord-Aktion: „Ein-/Ausgabe deaktivieren umschalten“', `<input class="input" data-dk="deafen" value="${esc(dk.deafen)}">`)
+        + row('Sprachkanal verlassen', 'Discord-Aktion: „Sprachkanal verlassen“', `<input class="input" data-dk="leave" value="${esc(dk.leave)}">`)
+        + row('Testen', 'Discord muss laufen.', `<button class="btn small" data-dkt="mute">Stumm</button> <button class="btn small" data-dkt="deafen">Ton</button>`)
+        + `<div class="help">Die Kürzel sind absichtlich ungewöhnlich (Strg + Umschalt + Alt + F9 …), damit sie in Spielen nichts auslösen. Discord erlaubt keine andere Fernsteuerung ohne eigene Entwickler-App.</div>`;
+      break;
+    }
+    case 'friends': {
+      const f = settings.friends;
+      html = head('Freunde', 'Sieh im Widget „Freunde“, wer aus deiner Gruppe gerade online ist und was gespielt wird. Freiwillig und standardmäßig aus.')
+        + row('Freundes-Feed an', 'Teilt deinen Namen und dein aktuelles Spiel mit deiner Gruppe.', `<label class="switch"><input type="checkbox" id="frOn" ${f.enabled ? 'checked' : ''}><span></span></label>`)
+        + row('Gruppen-Code', 'Alle in der Gruppe tragen denselben Code ein. Wer den Code hat, sieht eure Spiele: Nur an Freunde geben.', `<input class="input" id="frCode" value="${esc(f.code)}" placeholder="HSF-XXXX-XXXX-XXXX-XXXX" style="width:250px;font-family:var(--mono)">`)
+        + row('', '', `<div style="display:flex;gap:6px"><button class="btn small" id="frNew">${icon('sparkles')} Neuen Code erstellen</button><button class="btn small" id="frCopy">${icon('copy')} Code kopieren</button></div>`)
+        + row('Benachrichtigen', 'Kurze Meldung, wenn ein Freund ein Spiel startet.', `<label class="switch"><input type="checkbox" id="frNotify" ${f.notify ? 'checked' : ''}><span></span></label>`)
+        + `<div class="help"><b>So geht's:</b> Einer erstellt einen neuen Code und schickt ihn per Discord an die anderen. Alle fügen ihn hier ein und schalten den Feed an. Angezeigt wird der Name aus „Allgemein“ (${esc(settings.name || 'noch keiner')}).<br><br>
+            <b>Datenschutz:</b> Geteilt werden nur dein Name und das Spiel, das gerade läuft. Beides wird mit dem Gruppen-Code verschlüsselt und über den kostenlosen Dienst <code>ntfy.sh</code> ausgetauscht. Der Dienst sieht nur unlesbaren Text und löscht ihn nach etwa 12 Stunden. Ohne Code kann niemand mitlesen.</div>`;
+      break;
+    }
     case 'gallery':
       html = head('Screenshots', 'Das Widget zeigt deine neuesten Screenshots und Clips.')
         + `<div class="help" style="margin-top:0"><b>Wird automatisch durchsucht:</b><br>
@@ -347,7 +414,12 @@ function show(tab) {
         + `<div class="add-row" style="margin-top:4px"><input class="grow" id="dsCode" placeholder="Design-Code von einem Freund einfügen (beginnt mit HSD1.)"><label class="btn small">${icon('upload')} Datei<input type="file" id="dsImp" accept=".txt,.hsdesign" hidden></label><button class="btn small primary" id="dsApply">${icon('check')} Übernehmen</button></div>
           <div class="help">Beim Übernehmen werden nur Aussehen und Widget-Anordnung ersetzt. Deine Notizen, Termine, Spiele und Accounts bleiben.</div>
           <div class="section-label">Sicherung</div>`
-        + row('Sichern', 'Lädt eine .json-Datei herunter.', `<button class="btn" id="exp">${icon('download')} Exportieren</button>`)
+        + row('Automatisch sichern', 'Einmal am Tag eine Sicherung von Einstellungen, Notizen, Terminen, To-dos, Spielzeit und Layout. Die letzten 10 werden behalten.', `<label class="switch"><input type="checkbox" id="bkAuto" ${settings.backup.auto ? 'checked' : ''}><span></span></label>`)
+        + row('Sicherungs-Ordner', 'Leer = automatisch: dein OneDrive-Ordner (dann liegt die Sicherung kostenlos auch in der Cloud), sonst Dokumente.', `<input class="input" id="bkDir" value="${esc(settings.backup.dir)}" placeholder="automatisch" style="width:260px">`)
+        + row('Jetzt sichern', settings.backup.last ? 'Letzte Sicherung: ' + new Date(settings.backup.last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'Noch keine Sicherung.', `<div style="display:flex;gap:6px"><button class="btn primary" id="bkNow">${icon('download')} Sichern</button><button class="btn" id="bkOpen">${icon('folder')} Ordner öffnen</button></div>`)
+        + `<div class="bk-list" id="bkList"></div>`
+        + `<div class="help">Achtung: Die Sicherung enthält auch deine eingetragenen Schlüssel (z. B. Groq oder Riot). Gib die Datei darum nicht weiter. Zum Teilen des Aussehens ist der Design-Code oben da.</div>`
+        + row('Als Datei herunterladen', 'Lädt eine .json-Datei in den Downloads-Ordner.', `<button class="btn" id="exp">${icon('download')} Exportieren</button>`)
         + row('Wiederherstellen', 'Eine gesicherte .json-Datei laden.', `<label class="btn">${icon('upload')} Importieren<input type="file" id="imp" accept=".json" hidden></label>`)
         + row('Zurücksetzen', 'Alle Einstellungen auf Anfang (Notizen und Termine bleiben).', `<button class="btn danger" id="reset">Zurücksetzen</button>`);
       break;
@@ -586,6 +658,24 @@ function bind(tab) {
     JV.refreshEngine().then(() => { if (content.contains(pack)) renderPack(); });
     $('#jvSay').onclick = () => JV.speak(`Alle Systeme bereit${j.title ? ', ' + j.title : ''}. Womit kann ich dienen?`);
     $('#jvTalk').onclick = () => { close(); JV.converse({ greet: false }); };
+    $('#jvBrief').onchange = (e) => { settings.briefing.enabled = e.target.checked; saveSettings('briefing'); };
+    $('#jvBriefTry').onclick = () => { close(); JV.briefing(); };
+    const drawMem = () => {
+      $('#jvMem').innerHTML = settings.memory.map((x, i) => `<div class="mem-item"><span>${esc(x.text)}</span><button class="icon-btn" data-md="${i}">${icon('trash')}</button></div>`).join('') || '<div class="help" style="margin:0">Noch nichts.</div>';
+      $$('[data-md]').forEach((b) => (b.onclick = () => { settings.memory.splice(+b.dataset.md, 1); saveSettings('memory'); drawMem(); }));
+      $('#jvRem').innerHTML = settings.reminders.map((r, i) => `<div class="mem-item"><span>${esc(FX.reminderText(r))}</span><button class="icon-btn" data-rd="${i}">${icon('trash')}</button></div>`).join('') || '<div class="help" style="margin:0">Keine Erinnerungen.</div>';
+      $$('[data-rd]').forEach((b) => (b.onclick = () => { settings.reminders.splice(+b.dataset.rd, 1); saveSettings('reminders'); drawMem(); }));
+    };
+    drawMem();
+    $('#jvMemAdd').onclick = () => { const v = $('#jvMemNew').value.trim(); if (!v) return; settings.memory.push({ id: uid(), text: v, at: Date.now() }); saveSettings('memory'); $('#jvMemNew').value = ''; drawMem(); };
+    $('#jvRemAdd').onclick = () => {
+      const text = $('#jvRemText').value.trim(); if (!text) return toast('Bitte eingeben, woran erinnert werden soll', true);
+      const d = $('#jvRemDay').value, time = $('#jvRemTime').value || '18:00';
+      let date = '';
+      if (d === 'once') { const n = new Date(); const [h, m] = time.split(':').map(Number); if (h * 60 + m <= n.getHours() * 60 + n.getMinutes()) n.setDate(n.getDate() + 1); date = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; }
+      FX.addReminder({ text, time, days: d === 'once' ? [] : d === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : [+d], date });
+      $('#jvRemText').value = ''; drawMem();
+    };
     const brainSel = $('#jvBrain');
     brainSel.value = j.brain || '';
     brainSel.onchange = () => { j.brain = brainSel.value; saveJ(); toast(j.brain === 'local' ? 'Jarvis nutzt nur die festen Befehle' : 'Gehirn gespeichert'); };
@@ -610,6 +700,63 @@ function bind(tab) {
     });
   }
 
+
+  if (tab === 'gaming') {
+    $$('[data-gm]').forEach((el) => (el.onchange = () => { settings.gamemode[el.dataset.gm] = el.checked; saveSettings('gamemode'); }));
+    $('#gmProfile').onchange = (e) => { settings.gamemode.profile = e.target.value; saveSettings('gamemode'); };
+    $('#miniEdge').onchange = (e) => { settings.mini.edge = e.target.value; saveSettings('mini'); };
+    $('#miniTry').onclick = () => { close(); FX.setMini(true); };
+  }
+  if (tab === 'soundpad') {
+    const sp = settings.soundpad;
+    const saveSp = () => { saveSettings('soundpad'); emit('soundpad'); };
+    invoke('sound_devices').then((list) => {
+      const sel = $('#spDev'); if (!sel) return;
+      sel.innerHTML = '<option value="">Standard-Lautsprecher</option>' + (list || []).map((d) => `<option value="${esc(d)}" ${d === sp.device ? 'selected' : ''}>${esc(d)}</option>`).join('');
+      if (sp.device && !(list || []).includes(sp.device)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(sp.device)}" selected>${esc(sp.device)} (nicht gefunden)</option>`);
+    }).catch(() => {});
+    $('#spDev').onchange = (e) => { sp.device = e.target.value; saveSp(); };
+    $('#spMon').onchange = (e) => { sp.monitor = e.target.checked; saveSp(); };
+    $('#spVol').oninput = (e) => { sp.volume = +e.target.value; saveSp(); };
+    $$('[data-sn]').forEach((el) => (el.onchange = () => { sp.sounds[+el.dataset.sn].name = el.value.trim() || 'Sound'; saveSp(); }));
+    $$('[data-se]').forEach((el) => (el.onchange = () => { sp.sounds[+el.dataset.se].emoji = el.value.trim() || '🔊'; saveSp(); }));
+    $$('[data-sp]').forEach((el) => (el.onclick = () => FX.playSound(sp.sounds[+el.dataset.sp])));
+    $$('[data-sd]').forEach((el) => (el.onclick = async () => { const [x] = sp.sounds.splice(+el.dataset.sd, 1); await invoke('sound_delete', { file: x.file }).catch(() => {}); saveSp(); show('soundpad'); }));
+    $('#spAdd').onchange = async (e) => {
+      let n = 0;
+      for (const f of e.target.files) {
+        const ext = (f.name.split('.').pop() || '').toLowerCase();
+        if (f.size > 15 * 1024 * 1024) { toast(`${f.name} ist zu groß (max. 15 MB)`, true); continue; }
+        try {
+          const id = uid();
+          const file = await invoke('sound_save', new Uint8Array(await f.arrayBuffer()), { headers: { 'x-id': id, 'x-ext': ext } });
+          sp.sounds.push({ id, file, name: f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 30), emoji: '🔊' });
+          n++;
+        } catch (err) { toast(`${f.name}: ${err}`, true); }
+      }
+      if (n) { saveSp(); toast(`${n} Sound${n > 1 ? 's' : ''} hinzugefügt`); }
+      show('soundpad');
+    };
+    $$('[data-dk]').forEach((el) => (el.onchange = () => { settings.discordKeys[el.dataset.dk] = el.value.trim(); saveSettings('discordKeys'); }));
+    $$('[data-dkt]').forEach((el) => (el.onclick = async () => toast(String(await FX.discordAction(el.dataset.dkt)))));
+  }
+  if (tab === 'friends') {
+    const f = settings.friends;
+    const saveF = () => { saveSettings('friends'); friendsChanged(); };
+    $('#frOn').onchange = (e) => {
+      if (e.target.checked && !validCode($('#frCode').value)) { e.target.checked = false; return toast('Bitte zuerst einen Gruppen-Code erstellen oder einfügen', true); }
+      if (e.target.checked && !settings.name) toast('Tipp: Trag unter „Allgemein“ deinen Namen ein, damit deine Freunde dich erkennen.');
+      f.enabled = e.target.checked; saveF();
+    };
+    $('#frCode').onchange = (e) => {
+      const c = e.target.value.trim().toUpperCase();
+      if (c && !validCode(c)) return toast('Der Code sieht falsch aus. Er beginnt mit HSF-', true);
+      f.code = c; e.target.value = c; saveF(); toast(c ? 'Code gespeichert' : 'Code entfernt');
+    };
+    $('#frNew').onclick = () => { f.code = newCode(); $('#frCode').value = f.code; saveF(); toast('Neuer Code erstellt. Jetzt kopieren und an deine Freunde schicken.'); };
+    $('#frCopy').onclick = async () => { if (!f.code) return toast('Noch kein Code', true); try { await navigator.clipboard.writeText(f.code); toast('Code kopiert'); } catch { $('#frCode').select(); } };
+    $('#frNotify').onchange = (e) => { f.notify = e.target.checked; saveSettings('friends'); };
+  }
   if (tab === 'focus') {
     $$('[data-fk]').forEach((el) => (el.onchange = () => { settings.focus[el.dataset.fk] = el.checked; saveSettings('focus'); }));
   }
@@ -784,6 +931,25 @@ function bind(tab) {
     };
     $('#dsApply').onclick = () => applyCode($('#dsCode').value);
     $('#dsImp').onchange = async (e) => { const f = e.target.files[0]; if (f) applyCode(await f.text()); };
+    $('#bkAuto').onchange = (e) => { settings.backup.auto = e.target.checked; saveSettings('backup'); };
+    $('#bkDir').onchange = (e) => { settings.backup.dir = e.target.value.trim(); saveSettings('backup'); drawBk(); };
+    const bkDir = async () => settings.backup.dir || (await invoke('backup_default_dir').catch(() => ''));
+    const drawBk = async () => {
+      const list = await invoke('backup_list', { dir: settings.backup.dir || '' }).catch(() => []);
+      const el = $('#bkList'); if (!el) return;
+      el.innerHTML = (list || []).slice(0, 12).map((b, i) => `<div class="mem-item"><span>${esc(new Date(b.modified).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))} <small class="muted">${b.name.startsWith('auto') ? 'automatisch' : 'manuell'} · ${Math.max(1, Math.round(b.size / 1024))} KB</small></span><button class="btn small" data-bk="${i}">${icon('upload')} Wiederherstellen</button></div>`).join('');
+      el.querySelectorAll('[data-bk]').forEach((b) => {
+        b.onclick = async () => {
+          if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Sicher? Nochmal klicken'; return; }
+          try { importAll(await invoke('backup_read', { path: list[+b.dataset.bk].path })); } catch (e) { toast('Wiederherstellen fehlgeschlagen: ' + e, true); }
+        };
+      });
+    };
+    if (isApp) drawBk();
+    $('#bkNow').onclick = async () => {
+      try { const p = await FX.backupNow(false); toast('Gesichert: ' + p); drawBk(); } catch (e) { toast('Sicherung fehlgeschlagen: ' + e, true); }
+    };
+    $('#bkOpen').onclick = async () => { const d = await bkDir(); invoke('open_folder', { path: d }).catch(() => toast('Ordner gibt es noch nicht. Erst einmal sichern.', true)); };
     $('#exp').onclick = () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([exportAll()], { type: 'application/json' }));

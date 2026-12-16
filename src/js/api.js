@@ -7,9 +7,9 @@ import { getCurrentWebviewWindow } from '../vendor/tauri-api/webviewWindow.js';
 
 export const isApp = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-export async function invoke(cmd, args = {}) {
-  if (isApp) return core.invoke(cmd, args);
-  return mock(cmd, args);
+export async function invoke(cmd, args = {}, options) {
+  if (isApp) return core.invoke(cmd, args, options);
+  return mock(cmd, args, options);
 }
 
 export function listen(event, cb) {
@@ -41,7 +41,7 @@ export async function fetchJson(url) {
 
 // ---------- Beispieldaten fuer die Browser-Vorschau ----------
 let t0 = Date.now();
-function mock(cmd, args) {
+function mock(cmd, args, options) {
   switch (cmd) {
     case 'system_stats': {
       const t = (Date.now() - t0) / 1000;
@@ -72,6 +72,13 @@ function mock(cmd, args) {
       { id: 'kerstin-low', name: 'Kerstin', desc: 'weiblich', mb: 63, installed: false },
       { id: 'ramona-low', name: 'Ramona', desc: 'weiblich', mb: 63, installed: false }] };
     case 'speech_log': return null;
+    case 'sound_devices': return ['Lautsprecher (Realtek Audio)', 'CABLE Input (VB-Audio Virtual Cable)'];
+    case 'sound_save': return (options?.headers?.['x-id'] || 'x') + '.' + (options?.headers?.['x-ext'] || 'mp3');
+    case 'sound_play': case 'sound_stop': case 'sound_delete': case 'mini_mode': case 'open_folder': return null;
+    case 'send_keys': return null;
+    case 'backup_default_dir': return 'C:\\Users\\Name\\OneDrive\\Homescreen-Sicherung';
+    case 'backup_list': return [{ name: 'auto-sicherung-2026-12-16_09-00-00.json', path: 'x', size: 48211, modified: Date.now() - 3600e3 }];
+    case 'backup_save': return 'C:\\Users\\Name\\OneDrive\\Homescreen-Sicherung\\sicherung-jetzt.json';
     case 'http_request': return window.__mockHttp ? window.__mockHttp(args) : [0, ''];
     case 'speech_diagnose': return 'Programmordner: C:\\Users\\Name\\AppData\\Local\\Homescreen\\speech\nonnxruntime.dll: ok';
     case 'speech_wake_start': case 'speech_stop': case 'speech_pause': case 'speech_download_cancel': case 'speech_delete': case 'speech_download': return null;

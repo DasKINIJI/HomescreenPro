@@ -145,6 +145,10 @@ function frame(now) {
   ctx.globalAlpha = 1;
 }
 
+let fxPaused = false;
+/** Game-Modus: Effekte anhalten, damit das Spiel die volle Leistung bekommt */
+export function pauseEffects(p) { fxPaused = !!p; applyEffect(); }
+
 export function applyEffect() {
   if (!canvas) {
     canvas = document.getElementById('fx');
@@ -155,7 +159,7 @@ export function applyEffect() {
       if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else if (!raf && kind !== 'none') raf = requestAnimationFrame(frame);
     });
   }
-  const next = activeEffect();
+  const next = fxPaused ? 'none' : activeEffect();
   if (next !== kind) parts = [];
   kind = next;
   document.body.classList.toggle('snowcaps', kind === 'snow' && settings.snowCaps);

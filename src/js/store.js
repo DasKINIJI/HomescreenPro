@@ -20,9 +20,11 @@ export const WIDGETS = {
   habits:   { name: 'Gewohnheiten',      icon: 'flame' },
   gallery:  { name: 'Screenshots',       icon: 'image' },
   stats:    { name: 'Wochenrückblick',   icon: 'chart' },
+  friends:  { name: 'Freunde',           icon: 'users' },
+  soundpad: { name: 'Sound-Pad',         icon: 'volume' },
   spotify:  { name: 'Spotify-Suche & Playlists', icon: 'music' },
 };
-const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l', valorant: 'm', lolnews: 'm', habits: 'm', gallery: 'm', stats: 'f', spotify: 'm' };
+const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l', valorant: 'm', lolnews: 'm', habits: 'm', gallery: 'm', stats: 'f', spotify: 'm', friends: 's', soundpad: 'm' };
 // Diese neuen Widgets starten ausgeblendet (ueber „Layout“ einblendbar)
 const NEW_OFF = ['stats'];
 
@@ -59,6 +61,15 @@ const DEFAULTS = {
   jarvis: { enabled: false, wake: 'Jarvis', title: 'Sir', voice: '', rate: 1.05, pitch: 0.95, sens: 0.5, chime: true, apiKey: '', brain: '', groqKey: '', geminiKey: '' },
   shortcuts: [],
   focus: { withPomodoro: true, dnd: true, muteDiscord: false, hidePanel: true },
+  gamemode: { enabled: true, calm: true, pausePolls: true, mini: false, startDiscord: false, startSpotify: false, profile: '' },
+  mini: { edge: 'top' },
+  briefing: { enabled: true, lastDay: '' },
+  memory: [],
+  reminders: [],
+  discordKeys: { mute: 'Strg+Umschalt+Alt+F9', deafen: 'Strg+Umschalt+Alt+F10', leave: 'Strg+Umschalt+Alt+F11' },
+  friends: { enabled: false, code: '', me: '', notify: true },
+  soundpad: { sounds: [], device: '', monitor: true, volume: 0.8 },
+  backup: { auto: true, dir: '', keep: 10, last: '' },
   profiles: [],
   activeProfile: 'gaming',
   profileAuto: false,

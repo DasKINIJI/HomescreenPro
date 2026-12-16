@@ -11,6 +11,7 @@ mod sys;
 mod voice;
 mod sherpa_ffi;
 mod speech;
+mod play;
 
 use std::sync::Mutex;
 
@@ -701,6 +702,88 @@ fn set_fullscreen(app: AppHandle, fullscreen: bool) {
     }
 }
 
+
+// ---------------------------------------------------------------- 1.3: Sound-Pad, Discord, Sicherung, Mini-Modus
+#[tauri::command]
+fn sound_save(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Keine Daten".into()) };
+    let h = request.headers();
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    play::sound_save(&get("x-id"), &get("x-ext"), data)
+}
+#[tauri::command]
+fn sound_delete(file: String) -> Result<(), String> {
+    play::sound_delete(&file)
+}
+#[tauri::command]
+async fn sound_devices() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(play::sound_devices).await.unwrap_or_default()
+}
+#[tauri::command]
+async fn sound_play(file: String, devices: Vec<String>, volume: f32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || play::sound_play(&file, &devices, volume)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn sound_stop() {
+    play::sound_stop()
+}
+#[tauri::command]
+fn send_keys(combo: String) -> Result<(), String> {
+    play::send_keys(&combo)
+}
+#[tauri::command]
+fn backup_default_dir() -> String {
+    play::backup_default_dir()
+}
+#[tauri::command]
+async fn backup_save(dir: String, content: String, auto: bool, keep: usize) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || play::backup_save(&dir, &content, auto, keep)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn backup_list(dir: String) -> Vec<play::BackupFile> {
+    play::backup_list(&dir)
+}
+#[tauri::command]
+fn backup_read(path: String) -> Result<String, String> {
+    play::backup_read(&path)
+}
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_dir() {
+        return Err("Ordner gibt es nicht".into());
+    }
+    std::process::Command::new("explorer.exe").arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Mini-Modus: schmale Leiste am oberen oder unteren Bildschirmrand, immer im Vordergrund.
+#[tauri::command]
+fn mini_mode(app: AppHandle, on: bool, bottom: bool, height: f64) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    if on {
+        let _ = w.set_fullscreen(false);
+        let _ = w.unmaximize();
+        let _ = w.set_decorations(false);
+        let _ = w.set_min_size(None::<tauri::Size>);
+        let _ = w.set_resizable(false);
+        if let Ok(Some(m)) = w.current_monitor() {
+            let sf = m.scale_factor();
+            let area = m.work_area();
+            let pos = area.position.to_logical::<f64>(sf);
+            let size = area.size.to_logical::<f64>(sf);
+            let h = height.clamp(32.0, 120.0);
+            let _ = w.set_size(tauri::LogicalSize::new(size.width, h));
+            let y = if bottom { pos.y + size.height - h } else { pos.y };
+            let _ = w.set_position(tauri::LogicalPosition::new(pos.x, y));
+        }
+        let _ = w.set_always_on_top(true);
+        let _ = w.show();
+    } else {
+        let _ = w.set_always_on_top(false);
+        let _ = w.set_resizable(true);
+        let _ = w.set_min_size(Some(tauri::LogicalSize::new(1000.0, 640.0)));
+    }
+}
+
 /// Schiebt das Fenster auf einen anderen Bildschirm. Ohne Nummer: auf den naechsten.
 /// Gibt die Nummer des Bildschirms und die Anzahl zurueck.
 #[tauri::command]
@@ -787,6 +870,7 @@ fn main() {
             // Lokale Sprach-KI (Jarvis): Bibliothek aus dem Programmordner, Modelle im Benutzerordner
             if let (Ok(res), Ok(data)) = (app.path().resource_dir(), app.path().app_local_data_dir()) {
                 speech::init(res.join("speech"), data.join("models"));
+                play::init(data.join("sounds"));
             }
             let eh = app.handle().clone();
             speech::set_error_handler(move |e| {
@@ -891,6 +975,18 @@ fn main() {
             speech_say_stop,
             speech_diagnose,
             speech_log,
+            sound_save,
+            sound_delete,
+            sound_devices,
+            sound_play,
+            sound_stop,
+            send_keys,
+            backup_default_dir,
+            backup_save,
+            backup_list,
+            backup_read,
+            open_folder,
+            mini_mode,
             reveal_file,
             http_request,
             pkce_pair,

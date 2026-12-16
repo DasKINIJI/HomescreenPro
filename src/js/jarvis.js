@@ -12,6 +12,9 @@ import { setFocus } from './focus.js';
 import * as SP from './spotify.js';
 import { toast } from './ui.js';
 import { think, activeBrain, keyOf, testKey as testBrainKey } from './brain.js';
+import * as FX from './features.js';
+import { friendsSummary } from './friends.js';
+import { eventsOn, dayKey } from './data.js';
 
 const J = () => settings.jarvis;
 let ctx = { open: async () => null, profile: () => false, page: () => false };
@@ -279,6 +282,102 @@ async function setVol(fn) {
   return Math.round(v * 100);
 }
 
+// ---------------------------------------------------------------- Gedaechtnis, Erinnerungen, Briefing
+/** "ich spiele dienstags mit Max" -> "Sie spielen dienstags mit Max" (zum Vorlesen) */
+function aboutYou(text) {
+  const P = { ich: 'Sie', mein: 'Ihr', meine: 'Ihre', meinen: 'Ihren', meinem: 'Ihrem', meiner: 'Ihrer', meines: 'Ihres', mir: 'Ihnen', mich: 'sich', bin: 'sind', habe: 'haben', hab: 'haben' };
+  const w = text.split(/\s+/);
+  const hadIch = w.some((x) => x.toLowerCase() === 'ich');
+  let out = w.map((x) => P[x.toLowerCase()] || x);
+  // Nebensatz ("ich dienstags mit Max spiele"): Verb am Ende anpassen
+  const last = out.length - 1;
+  if (hadIch && w[0].toLowerCase() === 'ich' && out.length > 2 && /^[a-zäöüß]+e$/.test(out[last]) && !/^[a-zäöüß]+e$/.test(out[1])) out = [out[0], out[last] + 'n', ...out.slice(1, last)];
+  // Hauptsatz ("ich spiele dienstags"): Verb an zweiter Stelle anpassen
+  else if (hadIch && w[0].toLowerCase() === 'ich' && out[1] && /^[a-zäöüß]+e$/.test(out[1])) out[1] += 'n';
+  return out.join(' ').replace(/^./, (c) => c.toUpperCase());
+}
+
+function forget(q) {
+  const N = (x) => x.toLowerCase().replace(/[^a-z0-9äöüß ]/g, '');
+  const words = N(q).split(' ').filter((w) => w.length > 2);
+  let best = -1, bs = 0;
+  settings.memory.forEach((x, i) => { const n = N(x.text); const sc = words.filter((w) => n.includes(w)).length; if (sc > bs) { bs = sc; best = i; } });
+  if (best < 0) return 'Dazu habe ich mir nichts gemerkt.';
+  const [gone] = settings.memory.splice(best, 1); saveSettings('memory');
+  return `Vergessen: ${aboutYou(gone.text)}.`;
+}
+
+/** "jeden dienstag um 19 uhr an X", "morgen um 8 an X", "um 18 uhr daran, dass X", "am freitag X" */
+function parseReminder(s) {
+  let t = ' ' + s.replace(/[,.!?]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const days = [];
+  let date = '';
+  let time = '';
+  let m;
+  if ((m = t.match(/ um (\d{1,2})(?:[:.](\d{2})| uhr(?: (\d{1,2}))?)? /i))) {
+    time = `${String(Math.min(23, +m[1])).padStart(2, '0')}:${String(Math.min(59, +(m[2] || m[3] || 0))).padStart(2, '0')}`;
+    t = t.replace(m[0], ' ');
+  }
+  if (/ (jeden tag|täglich) /i.test(t)) { days.push(0, 1, 2, 3, 4, 5, 6); t = t.replace(/ (jeden tag|täglich) /i, ' '); }
+  FX.WEEKDAYS.forEach((d, i) => {
+    const re = new RegExp(` (?:jeden |immer |am )?${d}s? `, 'i');
+    if (re.test(t)) { const rep = new RegExp(` (?:jeden|immer) ${d}s? | ${d}s `, 'i').test(t); t = t.replace(re, ' '); if (rep) days.push(i); else { const n = new Date(); const add = (i - n.getDay() + 7) % 7 || 7; n.setDate(n.getDate() + add); date = dayKey(n); } }
+  });
+  if (/ übermorgen /i.test(t)) { const n = new Date(); n.setDate(n.getDate() + 2); date = dayKey(n); t = t.replace(/ übermorgen /i, ' '); }
+  else if (/ morgen /i.test(t)) { const n = new Date(); n.setDate(n.getDate() + 1); date = dayKey(n); t = t.replace(/ morgen /i, ' '); }
+  else if (/ heute /i.test(t)) t = t.replace(/ heute /i, ' ');
+  const text = t.trim().replace(/^(daran|an|dass|zu)\s+/i, '').replace(/^(dass|zu)\s+/i, '').trim();
+  if (!text || (!time && !days.length && !date)) return null;
+  if (!time) time = '18:00';
+  if (!days.length && !date) {
+    const n = new Date();
+    const [h, mi] = time.split(':').map(Number);
+    if (h * 60 + mi <= n.getHours() * 60 + n.getMinutes()) n.setDate(n.getDate() + 1);
+    date = dayKey(n);
+  }
+  return { text: text.replace(/^./, (c) => c.toUpperCase()), time, days: [...new Set(days)].sort(), date };
+}
+
+function todayText(withEmpty) {
+  const now = new Date();
+  const hh = now.getHours() * 60 + now.getMinutes();
+  const ev = eventsOn(now).filter((e) => !e.time || +e.time.slice(0, 2) * 60 + +e.time.slice(3) >= hh - 30);
+  const rem = FX.remindersOn(now).filter((r) => r.last !== dayKey(now));
+  const parts = [];
+  if (ev.length) parts.push(`${ev.length === 1 ? 'Ein Termin' : ev.length + ' Termine'}: ` + ev.slice(0, 4).map((e) => (e.time ? `um ${+e.time.slice(0, 2)} Uhr${+e.time.slice(3) ? ' ' + +e.time.slice(3) : ''} ` : '') + e.title).join(', ') + '.');
+  if (rem.length) parts.push('Erinnerungen: ' + rem.slice(0, 4).map((r) => `um ${+r.time.slice(0, 2)} Uhr ${r.text}`).join(', ') + '.');
+  if (!parts.length && withEmpty) return sir('Heute steht nichts Besonderes an, {t}.');
+  return parts.join(' ');
+}
+
+function briefingText() {
+  const h = new Date().getHours();
+  const name = settings.name ? ' ' + settings.name : '';
+  const hello = h < 11 ? `Guten Morgen${name}.` : h < 18 ? `Hallo${name}.` : `Guten Abend${name}.`;
+  const date = 'Heute ist ' + new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }) + '.';
+  const open = todos.filter((x) => !x.done);
+  const td = open.length ? `Auf Ihrer Liste ${open.length === 1 ? 'steht eine Aufgabe' : `stehen ${open.length} Aufgaben`}${open.length <= 3 ? ': ' + open.map((x) => x.text).join(', ') : ''}.` : '';
+  return [hello, date, weatherText(false), todayText(false), td, sir(h < 11 ? 'Einen guten Start in den Tag, {t}.' : h < 18 ? 'Weiterhin einen schönen Tag, {t}.' : 'Einen schönen Abend, {t}.')].filter(Boolean).join(' ');
+}
+
+/** Morgen-Briefing (einmal am Tag, von features.js ausgeloest) */
+export function briefing() { return announce(briefingText()); }
+
+/** Jarvis spricht von sich aus (Erinnerung, Briefing), ohne zuzuhoeren */
+export async function announce(text) {
+  if (!text) return;
+  if (busy) { toast(text); return; }
+  busy = true; renderPill(); micPause(true);
+  try {
+    chime(true);
+    overlay('speak', '', text);
+    await speak(text);
+    setTimeout(() => { if (!busy) overlay(null); }, 2500);
+  } finally {
+    busy = false; renderPill(); resumeWake();
+  }
+}
+
 /** Gefaehrliche Aktionen erst nach einem gesprochenen "Ja" ausfuehren */
 function confirmAction(question, run) { return { confirm: question, run }; }
 
@@ -293,8 +392,59 @@ async function local(raw) {
     return sir('Ich ziehe mich zurück, {t}. Zum Aufwecken bitte oben auf meinen Namen klicken.');
   }
 
+  // Gedaechtnis: "Merk dir, dass ich dienstags mit Max spiele"
+  if ((m = raw.match(/^(?:bitte\s+)?(?:merk dir|merke dir|vergiss nicht|behalte im kopf)\s*[:,]?\s*(?:dass\s+)?(.+)$/i))) {
+    const fact = m[1].trim().replace(/[.!]+$/, '');
+    settings.memory.push({ id: uid(), text: fact, at: Date.now() }); saveSettings('memory');
+    return sir(pick(['Ist notiert, {t}. Ich vergesse so etwas nicht.', 'Gemerkt.', 'Abgespeichert, {t}.']));
+  }
+  if (/(was weißt du über mich|was hast du dir gemerkt|was merkst du dir)/.test(t)) {
+    const mem = settings.memory;
+    return mem.length ? `Ich habe mir gemerkt: ${mem.slice(-6).map((x) => aboutYou(x.text)).join('. ')}.` : 'Bisher habe ich mir nichts gemerkt.';
+  }
+  if (/^vergiss alles$/.test(t)) return confirmAction('Soll ich wirklich alles vergessen, was ich mir gemerkt habe?', () => { settings.memory = []; saveSettings('memory'); return 'Alles vergessen.'; });
+  if ((m = t.match(/^vergiss(?: bitte)?(?:,? dass)?\s+(.+)$/))) return forget(m[1]);
+
+  // Erinnerungen: "Erinnere mich jeden Dienstag um 19 Uhr an das Zocken mit Max"
+  if ((m = raw.match(/^(?:bitte\s+)?erinner(?:e|n)? mich\s+(.+)$/i)) && !/^(in\s+)?(\d+|[a-zäöüß]+)\s+(sekunden?|minuten?|stunden?)\b/i.test(m[1].trim().replace(/^in\s+/i, 'in '))) {
+    const r = parseReminder(m[1]);
+    if (r) { const x = FX.addReminder(r); return `Mache ich. ${FX.reminderText(x).replace(/^./, (c) => c.toUpperCase())}.`; }
+  }
+  if (/(welche erinnerungen|meine erinnerungen|was steht heute an|was hab ich heute vor|was habe ich heute vor)/.test(t)) return todayText(true);
+  if (/(lösch|entfern)\w*\s+(alle\s+)?erinnerungen/.test(t)) return confirmAction('Soll ich alle Erinnerungen löschen?', () => { settings.reminders = []; saveSettings('reminders'); return 'Alle Erinnerungen gelöscht.'; });
+  if (/(briefing|tagesüberblick|guten morgen|was gibt's neues|was gibt es neues)/.test(t)) return briefingText();
+
+  // Discord (Tastenkuerzel muessen einmal in Discord eingetragen werden)
+  if (/(discord|mikro|mikrofon).*(stumm|mute|aus\b|an\b|ein\b)|(stumm|mute).*(discord|mikro)/.test(t) && !/lautstärke/.test(t)) {
+    return FX.discordAction(/(taub|deafen|ton|kopfhörer)/.test(t) ? 'deafen' : 'mute');
+  }
+  if (/(taub|deafen)/.test(t)) return FX.discordAction('deafen');
+  if (/(verlass\w*|raus aus|trenn\w*|leave|auflegen)\b.*(kanal|channel|call|voice|sprach|discord)|^(auflegen|leg auf)$/.test(t)) return FX.discordAction('leave');
+
+  // Sound-Pad
+  if (/^(sounds?|soundpad)\s+(stopp|stop|aus)$/.test(t)) { invoke('sound_stop').catch(() => {}); return 'Ruhe.'; }
+  if ((m = t.match(/^(?:spiel\w*\s+)?(?:den\s+|das\s+)?(?:sound|geräusch|meme)\s+(.+)$/))) {
+    const sn = FX.findSound(m[1]);
+    if (!sn) return `Das kann ich leider nicht. Einen Sound „${m[1]}“ habe ich nicht im Sound-Pad.`;
+    await FX.playSound(sn); return '';
+  }
+
+  // Mini-Modus, Game-Modus
+  if (/(mini ?modus|mini ?leiste|kleine leiste)\s*(an|ein|starten)?$/.test(t) && !/(aus|beenden)/.test(t)) { setTimeout(() => FX.setMini(true), 1200); return 'Ich mache mich klein.'; }
+  if (/(mini ?modus|mini ?leiste)\s*(aus|beenden)|(groß|vollbild|normal)\s*(machen|anzeigen)$|^mach dich groß/.test(t)) { FX.setMini(false); return ok(); }
+  if (/(game|gaming|spiele)[- ]?modus\s*(an|ein|starten)/.test(t)) { await FX.enterGame(null, true); return sir('Game-Modus aktiv. Viel Erfolg, {t}.'); }
+  if (/(game|gaming|spiele)[- ]?modus\s*(aus|beenden)/.test(t)) { await FX.leaveGame(); return ok(); }
+
+  // Freunde
+  if (/(was|wer).*(spiel|zock|online).*(freund|kumpel|jungs)|(freund|kumpel|jungs).*(online|spielen|zocken)/.test(t)) return friendsSummary();
+
+  // Sicherung
+  if (/(sicherung|backup).*(machen|erstellen|anlegen|jetzt)|^(sicher|sichere) (alles|meine daten)/.test(t)) {
+    try { await FX.backupNow(false); return 'Sicherung erstellt.'; } catch (e) { return 'Die Sicherung hat nicht geklappt. ' + e; }
+  }
+
   // Notizen und To-dos
-  if ((m = raw.match(/^(?:bitte\s+)?(?:notiz|notiere|notier|schreib auf|schreibe auf|merk dir|merke dir)\s*[:,]?\s+(.+)$/i))) {
+  if ((m = raw.match(/^(?:bitte\s+)?(?:notiz|notiere|notier|schreib auf|schreibe auf)\s*[:,]?\s+(.+)$/i))) {
     const text = m[1].trim();
     notes.unshift({ id: uid(), title: text.split(/\s+/).slice(0, 4).join(' '), text, updated: Date.now() });
     saveNotes(); ctx.rerender?.();
@@ -361,7 +511,7 @@ async function local(raw) {
     return confirmAction('Soll ich den Homescreen wirklich beenden?', () => { setTimeout(() => invoke('quit_app'), 2000); return sir('Bis bald, {t}.'); });
   }
   if (/(was kannst du|hilfe|welche befehle)/.test(t)) {
-    return 'Ich kann Musik steuern und Künstler auf Spotify spielen, Programme und Spiele öffnen, Timer und Wecker stellen, Notizen und Aufgaben anlegen, Farben und Profile wechseln, die Lautstärke regeln und Ihnen das Wetter sagen.';
+    return 'Ich kann Musik steuern und Künstler auf Spotify spielen, Programme und Spiele öffnen, Timer und Wecker stellen, Notizen und Aufgaben anlegen, Farben und Profile wechseln, die Lautstärke regeln, Ihnen das Wetter sagen, mir Dinge merken, Sie erinnern, Discord stummschalten, Sounds abspielen und Ihnen sagen, was Ihre Freunde spielen.';
   }
 
   // Uhrzeit, Datum
@@ -472,6 +622,20 @@ const TOOL_CMD = {
   pc_power: (a) => ({ lock: 'pc sperren', shutdown: 'pc herunterfahren', restart: 'pc neu starten', sleep: 'standby' }[a.action]),
   weather: (a) => (a.day === 'tomorrow' ? 'wetter morgen' : 'wetter'),
   web_search: (a) => a.query && `suche ${a.query}`,
+  remember: (a) => a.fact && `merk dir: ${a.fact}`,
+  forget: (a) => a.what && `vergiss ${a.what}`,
+  reminder: (a) => {
+    if (!a.text) return '';
+    const days = (a.weekdays || []).map((d) => FX.WEEKDAYS.indexOf(String(d).toLowerCase())).filter((i) => i >= 0);
+    const x = FX.addReminder({ text: a.text, time: /^\d{1,2}:\d{2}$/.test(a.time || '') ? a.time.padStart(5, '0') : '18:00', days, date: days.length ? '' : (/^\d{4}-\d{2}-\d{2}$/.test(a.date || '') ? a.date : dayKey(new Date())) });
+    return { done: `Mache ich. ${FX.reminderText(x).replace(/^./, (c) => c.toUpperCase())}.` };
+  },
+  discord: (a) => ({ mute: 'discord mikro stumm', deafen: 'discord taub', leave: 'verlasse den sprachkanal' }[a.action]),
+  sound: (a) => a.name && `sound ${a.name}`,
+  mode: (a) => ({ mini_on: 'mini modus an', mini_off: 'mini modus aus', game_on: 'game modus an', game_off: 'game modus aus' }[a.action]),
+  friends: () => 'was spielen meine freunde',
+  today: (a) => (a.full ? 'briefing' : 'was steht heute an'),
+  backup: () => 'sicherung jetzt machen',
 };
 
 function systemPrompt() {
@@ -489,6 +653,9 @@ function systemPrompt() {
     + 'Gibt es für eine gewünschte Aktion keine passende Funktion, antworte genau: „Das kann ich leider nicht.“ Behaupte nie, etwas getan zu haben, ohne eine Funktion aufzurufen. '
     + 'Fragen und Plaudereien beantwortest du selbst, kurz. Für aktuelle Nachrichten oder Live-Daten hast du keinen Internetzugang. '
     + (names.length ? `Spiele und Programme auf dem PC: ${names.join(', ')}. ` : '')
+    + (settings.memory.length ? `Das hast du dir über ${who} gemerkt: ${settings.memory.slice(-25).map((x) => x.text).join('; ')}. ` : '')
+    + (settings.reminders.length ? `Gespeicherte Erinnerungen: ${settings.reminders.slice(0, 15).map((r) => FX.reminderText(r)).join('; ')}. ` : '')
+    + 'Wenn der Nutzer dir etwas Persönliches erzählt, das du dir merken sollst, nutze remember. Für Erinnerungen an Termine nutze reminder (Wochentage auf Deutsch klein, z. B. dienstag). '
     + `Heute ist ${now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${hm(now)}.`
     + (w ? ` Wetter in ${settings.weather.city}: ${Math.round(w.temperature_2m)} °C, ${weatherInfo(w.weather_code, w.is_day).t}.` : '')
     + (md?.title ? ` Es läuft: ${md.title}${md.artist ? ' von ' + md.artist : ''}.` : '');
@@ -515,11 +682,11 @@ async function ai(text) {
   const said = [];
   for (const c of out.calls) {
     const cmd = TOOL_CMD[c.name]?.(c.args || {});
-    const res = cmd ? await local(cmd) : null;
+    const res = cmd && typeof cmd === 'object' ? cmd.done : cmd ? await local(cmd) : null;
     if (res && typeof res === 'object' && res.confirm) { history.push({ role: 'assistant', content: res.confirm }); return res; }
-    said.push(res || 'Das kann ich leider nicht.');
+    if (res !== '') said.push(res || 'Das kann ich leider nicht.');
   }
-  const answer = said.length ? said.join(' ') : out.text || 'Das kann ich leider nicht.';
+  const answer = said.length ? said.join(' ') : out.calls.length ? '' : out.text || 'Das kann ich leider nicht.';
   history.push({ role: 'assistant', content: answer });
   return answer;
 }

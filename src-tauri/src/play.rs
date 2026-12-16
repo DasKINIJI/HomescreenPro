@@ -1,0 +1,279 @@
+// Funktionen fuer Version 1.3: Sound-Pad, Discord-Tastenkuerzel, Sicherungen.
+//
+// Wichtig (Vanguard): Nichts hier oeffnet fremde Prozesse oder laedt Treiber.
+// Tastenkuerzel werden ueber die normale Windows-Funktion SendInput gesendet,
+// genau wie bei einer echten Tastatur.
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+static SOUND_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init(sounds: PathBuf) {
+    let _ = std::fs::create_dir_all(&sounds);
+    let _ = SOUND_DIR.set(sounds);
+}
+
+fn sound_dir() -> Result<&'static PathBuf, String> {
+    SOUND_DIR.get().ok_or_else(|| "Sound-Ordner fehlt".to_string())
+}
+
+/// Nur einfache Dateinamen zulassen (kein "..", keine Ordner)
+fn safe_name(name: &str) -> Result<String, String> {
+    let ok = !name.is_empty()
+        && name.len() < 80
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        && !name.starts_with('.');
+    if ok { Ok(name.to_string()) } else { Err("Ungültiger Dateiname".into()) }
+}
+
+// ---------------------------------------------------------------- Sound-Pad
+
+/// Speichert eine Sound-Datei im Programmordner und gibt den Dateinamen zurueck.
+pub fn sound_save(id: &str, ext: &str, data: &[u8]) -> Result<String, String> {
+    let ext = ext.to_lowercase();
+    if !["mp3", "wav", "ogg", "flac"].contains(&ext.as_str()) {
+        return Err("Bitte eine MP3-, WAV-, OGG- oder FLAC-Datei nehmen.".into());
+    }
+    if data.len() > 15 * 1024 * 1024 {
+        return Err("Die Datei ist zu groß (maximal 15 MB).".into());
+    }
+    let name = safe_name(&format!("{id}.{ext}"))?;
+    std::fs::write(sound_dir()?.join(&name), data).map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
+pub fn sound_delete(file: &str) -> Result<(), String> {
+    let p = sound_dir()?.join(safe_name(file)?);
+    let _ = std::fs::remove_file(p);
+    Ok(())
+}
+
+#[cfg(windows)]
+mod audio {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    use rodio::{Decoder, OutputStream, Sink};
+    use std::sync::{Arc, Mutex};
+
+    static SINKS: Mutex<Vec<Arc<Sink>>> = Mutex::new(Vec::new());
+
+    pub fn devices() -> Vec<String> {
+        let host = rodio::cpal::default_host();
+        host.output_devices()
+            .map(|it| it.filter_map(|d| d.name().ok()).collect())
+            .unwrap_or_default()
+    }
+
+    fn device(name: &str) -> Option<rodio::cpal::Device> {
+        let host = rodio::cpal::default_host();
+        if name.is_empty() {
+            return host.default_output_device();
+        }
+        host.output_devices().ok()?.find(|d| d.name().map(|n| n == name).unwrap_or(false))
+    }
+
+    pub fn play(path: std::path::PathBuf, dev: String, volume: f32) -> Result<(), String> {
+        let d = device(&dev).ok_or_else(|| format!("Ausgabegerät „{dev}“ nicht gefunden"))?;
+        // Datei vorab pruefen, damit Fehler sofort gemeldet werden
+        let bytes = std::fs::read(&path).map_err(|_| "Sound-Datei fehlt".to_string())?;
+        Decoder::new(std::io::Cursor::new(bytes.clone())).map_err(|_| "Sound-Datei kann nicht gelesen werden".to_string())?;
+        std::thread::spawn(move || {
+            let Ok((_stream, handle)) = OutputStream::try_from_device(&d) else { return };
+            let Ok(sink) = Sink::try_new(&handle) else { return };
+            let Ok(src) = Decoder::new(std::io::Cursor::new(bytes)) else { return };
+            sink.set_volume(volume.clamp(0.0, 2.0));
+            sink.append(src);
+            let sink = Arc::new(sink);
+            SINKS.lock().unwrap().push(sink.clone());
+            sink.sleep_until_end();
+            SINKS.lock().unwrap().retain(|s| !Arc::ptr_eq(s, &sink));
+        });
+        Ok(())
+    }
+
+    pub fn stop() {
+        for s in SINKS.lock().unwrap().iter() {
+            s.stop();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod audio {
+    pub fn devices() -> Vec<String> { Vec::new() }
+    pub fn play(_p: std::path::PathBuf, _d: String, _v: f32) -> Result<(), String> { Err("Nur unter Windows".into()) }
+    pub fn stop() {}
+}
+
+pub fn sound_devices() -> Vec<String> {
+    audio::devices()
+}
+
+/// Spielt einen Sound auf einem oder mehreren Ausgabegeraeten ("" = Standardgeraet).
+pub fn sound_play(file: &str, devices: &[String], volume: f32) -> Result<(), String> {
+    let p = sound_dir()?.join(safe_name(file)?);
+    let mut first_err = None;
+    let mut ok = false;
+    let mut seen = Vec::new();
+    for d in devices {
+        if seen.contains(d) {
+            continue;
+        }
+        seen.push(d.clone());
+        match audio::play(p.clone(), d.clone(), volume) {
+            Ok(()) => ok = true,
+            Err(e) => { first_err.get_or_insert(e); }
+        }
+    }
+    if ok { Ok(()) } else { Err(first_err.unwrap_or_else(|| "Kein Ausgabegerät".into())) }
+}
+
+pub fn sound_stop() {
+    audio::stop();
+}
+
+// ---------------------------------------------------------------- Tastenkuerzel (Discord)
+
+#[cfg(windows)]
+pub fn send_keys(combo: &str) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut mods: Vec<u16> = Vec::new();
+    let mut key: Option<u16> = None;
+    for part in combo.split('+').map(|s| s.trim().to_lowercase()) {
+        let vk: u16 = match part.as_str() {
+            "strg" | "ctrl" | "control" => { mods.push(VK_CONTROL.0); continue; }
+            "umschalt" | "shift" => { mods.push(VK_SHIFT.0); continue; }
+            "alt" => { mods.push(VK_MENU.0); continue; }
+            "win" => { mods.push(VK_LWIN.0); continue; }
+            s if s.len() == 1 && s.chars().next().unwrap().is_ascii_alphanumeric() => s.to_ascii_uppercase().as_bytes()[0] as u16,
+            s if s.starts_with('f') && s[1..].parse::<u16>().map(|n| (1..=24).contains(&n)).unwrap_or(false) => VK_F1.0 + s[1..].parse::<u16>().unwrap() - 1,
+            "pause" => VK_PAUSE.0,
+            "einfg" | "insert" => VK_INSERT.0,
+            "pos1" | "home" => VK_HOME.0,
+            "ende" | "end" => VK_END.0,
+            "bildauf" | "pageup" => VK_PRIOR.0,
+            "bildab" | "pagedown" => VK_NEXT.0,
+            _ => return Err(format!("Unbekannte Taste: {part}")),
+        };
+        key = Some(vk);
+    }
+    let key = key.ok_or("Keine Taste angegeben")?;
+    let ev = |vk: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let mut seq: Vec<INPUT> = mods.iter().map(|m| ev(*m, false)).collect();
+    seq.push(ev(key, false));
+    seq.push(ev(key, true));
+    seq.extend(mods.iter().rev().map(|m| ev(*m, true)));
+    let n = unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
+    if n as usize == seq.len() { Ok(()) } else { Err("Tastendruck wurde von Windows blockiert".into()) }
+}
+#[cfg(not(windows))]
+pub fn send_keys(_combo: &str) -> Result<(), String> {
+    Err("Nur unter Windows".into())
+}
+
+// ---------------------------------------------------------------- Sicherungen
+
+/// Standard-Ordner: OneDrive (falls vorhanden, dann landet die Sicherung automatisch
+/// kostenlos in der Cloud), sonst Dokumente.
+pub fn backup_default_dir() -> String {
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let base = std::env::var("OneDrive").ok().filter(|p| Path::new(p).is_dir())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(&home).join("Documents"));
+    base.join("Homescreen-Sicherung").to_string_lossy().to_string()
+}
+
+#[derive(Serialize)]
+pub struct BackupFile {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub modified: u64,
+}
+
+static BK_LOCK: Mutex<()> = Mutex::new(());
+
+/// Schreibt eine Sicherung. auto=true: haelt nur die letzten `keep` automatischen Sicherungen.
+pub fn backup_save(dir: &str, content: &str, auto: bool, keep: usize) -> Result<String, String> {
+    let _g = BK_LOCK.lock().unwrap();
+    let dir = if dir.trim().is_empty() { backup_default_dir() } else { dir.trim().to_string() };
+    let d = PathBuf::from(&dir);
+    std::fs::create_dir_all(&d).map_err(|e| format!("Ordner kann nicht angelegt werden: {e}"))?;
+    let now = chrono_like_stamp();
+    let prefix = if auto { "auto-sicherung-" } else { "sicherung-" };
+    let p = d.join(format!("{prefix}{now}.json"));
+    std::fs::write(&p, content).map_err(|e| e.to_string())?;
+    if auto {
+        let mut list: Vec<PathBuf> = std::fs::read_dir(&d)
+            .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).map(|n| n.starts_with("auto-sicherung-") && n.ends_with(".json")).unwrap_or(false)).collect())
+            .unwrap_or_default();
+        list.sort();
+        while list.len() > keep.max(1) {
+            let _ = std::fs::remove_file(list.remove(0));
+        }
+    }
+    Ok(p.to_string_lossy().to_string())
+}
+
+pub fn backup_list(dir: &str) -> Vec<BackupFile> {
+    let dir = if dir.trim().is_empty() { backup_default_dir() } else { dir.trim().to_string() };
+    let mut out: Vec<BackupFile> = std::fs::read_dir(&dir)
+        .map(|r| {
+            r.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".json") || !name.contains("sicherung-") {
+                        return None;
+                    }
+                    let m = e.metadata().ok()?;
+                    Some(BackupFile {
+                        name,
+                        path: e.path().to_string_lossy().to_string(),
+                        size: m.len(),
+                        modified: m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out
+}
+
+pub fn backup_read(path: &str) -> Result<String, String> {
+    let p = Path::new(path);
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !name.ends_with(".json") || !name.contains("sicherung-") {
+        return Err("Das ist keine Homescreen-Sicherung".into());
+    }
+    let m = std::fs::metadata(p).map_err(|e| e.to_string())?;
+    if m.len() > 30 * 1024 * 1024 {
+        return Err("Datei zu groß".into());
+    }
+    std::fs::read_to_string(p).map_err(|e| e.to_string())
+}
+
+/// Zeitstempel JJJJ-MM-TT_HH-MM-SS (lokale Zeit) ohne zusaetzliche Bibliothek
+fn chrono_like_stamp() -> String {
+    #[cfg(windows)]
+    unsafe {
+        let t = windows::Win32::System::SystemInformation::GetLocalTime();
+        return format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    }
+    #[allow(unreachable_code)]
+    {
+        let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        format!("{s}")
+    }
+}

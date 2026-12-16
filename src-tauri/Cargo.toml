@@ -1,6 +1,6 @@
 [package]
 name = "homescreen"
-version = "1.2.7"
+version = "1.2.8"
 description = "Homescreen - Dashboard fuer Windows"
 edition = "2021"
 

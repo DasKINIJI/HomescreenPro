@@ -1,7 +1,7 @@
-// Jarvis: Sprachassistent mit Aktivierungswort, Sprachausgabe und (optional) Claude-KI.
-// Das Aktivierungswort wird lokal von Windows erkannt. Erst nach dem Wort hoert der
-// Assistent den Befehl. Nur wenn ein Claude-Schluessel eingetragen ist und die Frage
-// kein eingebauter Befehl ist, geht der erkannte Text an die Claude-API.
+// Jarvis: Sprachassistent mit Aktivierungswort, Sprachausgabe und optionalem KI-Gehirn
+// (Groq, Gemini oder Claude, siehe brain.js). Das Aktivierungswort wird lokal erkannt.
+// Ist ein KI-Gehirn eingerichtet, geht nur der erkannte Satz als Text an den Anbieter;
+// ohne (oder bei Ausfall) gelten die eingebauten Befehle in local().
 import { icon } from './icons.js';
 import { invoke, isApp, listen } from './api.js';
 import { settings, saveSettings, onSettings, notes, saveNotes, todos, saveTodos, alarms, saveAlarms, uid, WIDGETS } from './store.js';
@@ -11,6 +11,7 @@ import { voiceTimer, stopVoiceTimer } from './widgets2.js';
 import { setFocus } from './focus.js';
 import * as SP from './spotify.js';
 import { toast } from './ui.js';
+import { think, activeBrain, keyOf, testKey as testBrainKey } from './brain.js';
 
 const J = () => settings.jarvis;
 let ctx = { open: async () => null, profile: () => false, page: () => false };
@@ -206,7 +207,10 @@ export async function converse({ greet = true, command = '' } = {}) {
     if (cancelled) return;
     if (!text) { const m = sir('Ich habe leider nichts verstanden, {t}.'); overlay('speak', '', m); await speak(m); return; }
     overlay('think', text);
-    let answer = (await local(text)) ?? (await ai(text));
+    // Mit KI-Gehirn versteht die KI den Satz; ohne (oder wenn sie ausfaellt) die eingebauten Befehle.
+    let answer = await ai(text);
+    if (answer && typeof answer === 'object' && answer.error) answer = (await local(text)) ?? answer.error;
+    if (answer == null) answer = (await local(text)) ?? 'Das kann ich leider nicht.';
     if (cancelled) return;
     if (answer && typeof answer === 'object' && answer.confirm) {
       overlay('speak', text, answer.confirm);
@@ -448,73 +452,81 @@ async function local(raw) {
   return null;
 }
 
-// ---------------------------------------------------------------- Claude (optional)
-async function ai(text) {
-  const key = (J().apiKey || '').trim();
-  if (!key) {
-    return 'Das kann ich leider nicht.';
-  }
+// ---------------------------------------------------------------- KI-Gehirn (optional)
+// Das Modell bekommt den Satz und darf Funktionen aufrufen. Jede Funktion wird in einen
+// eingebauten Befehl uebersetzt und mit local() ausgefuehrt: so gilt dieselbe Logik
+// (inkl. Sicherheitsabfrage vor dem Herunterfahren) wie ohne KI.
+const TOOL_CMD = {
+  open_app: (a) => `öffne ${a.name}`,
+  play_music: (a) => (a.kind === 'artist' ? `spiel musik von ${a.query}` : a.kind === 'playlist' ? `spiel playlist ${a.query}` : `spiel ${a.query}`),
+  media: (a) => ({ next: 'nächstes lied', previous: 'vorheriges lied', pause: 'pause', resume: 'musik an', shuffle_on: 'shuffle an', shuffle_off: 'shuffle aus', now_playing: 'was läuft' }[a.action]),
+  volume: (a) => ({ set: `lautstärke auf ${Math.max(0, Math.min(100, Math.round(+a.percent || 0)))}`, up: 'lauter', down: 'leiser', mute: 'stumm', unmute: 'ton an' }[a.action]),
+  timer: (a) => { const s = Math.round(+a.seconds || 0); return s <= 0 ? 'timer stopp' : s % 3600 === 0 ? `timer ${s / 3600} stunden` : s % 60 === 0 ? `timer ${s / 60} minuten` : `timer ${s} sekunden`; },
+  alarm: (a) => `wecker um ${+a.hour || 0} uhr ${+a.minute || 0}`,
+  note: (a) => a.text && `notiz: ${a.text}`,
+  todo: (a) => ({ add: a.text && `aufgabe: ${a.text}`, list: 'zeig aufgaben', clear_done: 'lösche erledigte aufgaben' }[a.action]),
+  design: (a) => (a.color ? `farbe ${a.color}` : a.effect ? `${a.effect} ${a.effect_on === false ? 'aus' : 'an'}` : ''),
+  widget: (a) => `widget ${a.name} ${a.visible === false ? 'aus' : 'an'}`,
+  focus: (a) => ({ profile: `profil ${a.profile}`, focus_on: 'fokus an', focus_off: 'fokus aus', pomodoro: 'pomodoro' }[a.action]),
+  window: (a) => ({ minimize: 'minimiere dich', fullscreen_on: 'vollbild an', fullscreen_off: 'vollbild aus', quit: 'homescreen beenden' }[a.action]),
+  pc_power: (a) => ({ lock: 'pc sperren', shutdown: 'pc herunterfahren', restart: 'pc neu starten', sleep: 'standby' }[a.action]),
+  weather: (a) => (a.day === 'tomorrow' ? 'wetter morgen' : 'wetter'),
+  web_search: (a) => a.query && `suche ${a.query}`,
+};
+
+function systemPrompt() {
+  const who = settings.name || 'der Nutzer';
   const now = new Date();
   const w = state.weather?.current;
   const md = state.media;
-  const who = settings.name || 'der Nutzer';
-  const system = `Du bist ${J().wake || 'Jarvis'}, ein KI-Butler, der im Windows-Homescreen von ${who} wohnt. `
+  const names = [...settings.games.map((g) => g.name), ...(settings.shortcuts || []).map((x) => x.name)].filter(Boolean).slice(0, 60);
+  return `Du bist ${J().wake || 'Jarvis'}, ein KI-Butler, der im Windows-Homescreen von ${who} wohnt. `
     + (title() ? `Sprich ${who} mit „${title()}“ an und sieze. ` : 'Sieze den Nutzer. ')
-    + 'Dein Stil: höflich, gelassen, loyal, mit trockenem, britisch angehauchtem Humor und gelegentlich einer feinen ironischen Bemerkung. '
-    + 'Deine Antworten werden laut vorgelesen: antworte auf Deutsch in höchstens drei kurzen Sätzen, ohne Markdown, Listen, Emojis oder Links. '
-    + 'Formuliere eigene Sätze, zitiere keine Filme oder Serien. Wenn du etwas nicht weißt oder nicht tun kannst (du kannst am PC selbst nichts ausführen), sag das ehrlich und kurz. '
-    + 'Für aktuelle Nachrichten oder Live-Daten hast du keinen Internetzugang.';
-  const context = `[Kontext: ${now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${hm(now)}`
-    + (w ? `; Wetter in ${settings.weather.city}: ${Math.round(w.temperature_2m)} °C, ${weatherInfo(w.weather_code, w.is_day).t}` : '')
-    + (md?.title ? `; es läuft: ${md.title}${md.artist ? ' von ' + md.artist : ''}` : '') + ']';
-  history.push({ role: 'user', content: `${context}\n${text}` });
-  while (history.length > 12) history.shift();
-  try {
-    const [status, body] = await invoke('http_request', {
-      method: 'POST',
-      url: 'https://api.anthropic.com/v1/messages',
-      headers: {
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-        'anthropic-beta': 'server-side-fallback-2026-07-01',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'claude-opus-5-5',
-        max_tokens: 1500,
-        output_config: { effort: 'low' },
-        fallbacks: 'default',
-        system,
-        messages: history,
-      }),
-    });
-    const d = JSON.parse(body || '{}');
-    if (status === 401) { history.pop(); return 'Der Claude-Schlüssel wurde abgelehnt. Bitte in den Einstellungen prüfen.'; }
-    if (status === 429) { history.pop(); return 'Die Claude-API sagt, ich soll kurz durchatmen. Bitte gleich nochmal.'; }
-    if (status >= 400) { history.pop(); return d.error?.message?.includes('credit') ? 'Das Claude-Guthaben ist aufgebraucht.' : 'Claude ist gerade nicht erreichbar.'; }
-    if (d.stop_reason === 'refusal') { history.pop(); return 'Dazu möchte ich lieber nichts sagen.'; }
-    const answer = (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(' ').replace(/[*#_`]/g, '').trim();
-    if (!answer) { history.pop(); return 'Mir fehlen ausnahmsweise die Worte. Versuchen Sie es bitte noch einmal.'; }
-    history.push({ role: 'assistant', content: answer });
-    return answer;
-  } catch (e) {
-    history.pop();
-    return 'Ich erreiche Claude gerade nicht. Ist das Internet da?';
-  }
+    + 'Stil: höflich, gelassen, loyal, mit trockenem, leicht britischem Humor. Formuliere eigene Sätze, zitiere keine Filme oder Serien. '
+    + 'Deine Antworten werden laut vorgelesen: Deutsch, höchstens zwei kurze Sätze, ohne Markdown, Listen, Emojis oder Links. '
+    + 'Der Satz des Nutzers kommt aus einer Spracherkennung und kann Hörfehler enthalten: deute ihn sinnvoll. '
+    + 'Will der Nutzer, dass am PC oder im Homescreen etwas passiert, rufe die passende Funktion auf (bei mehreren Wünschen mehrere Funktionen). '
+    + 'Gibt es für eine gewünschte Aktion keine passende Funktion, antworte genau: „Das kann ich leider nicht.“ Behaupte nie, etwas getan zu haben, ohne eine Funktion aufzurufen. '
+    + 'Fragen und Plaudereien beantwortest du selbst, kurz. Für aktuelle Nachrichten oder Live-Daten hast du keinen Internetzugang. '
+    + (names.length ? `Spiele und Programme auf dem PC: ${names.join(', ')}. ` : '')
+    + `Heute ist ${now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${hm(now)}.`
+    + (w ? ` Wetter in ${settings.weather.city}: ${Math.round(w.temperature_2m)} °C, ${weatherInfo(w.weather_code, w.is_day).t}.` : '')
+    + (md?.title ? ` Es läuft: ${md.title}${md.artist ? ' von ' + md.artist : ''}.` : '');
 }
 
-/** Einstellungen: Schluessel pruefen */
-export async function testKey(key) {
-  const [status, body] = await invoke('http_request', {
-    method: 'POST', url: 'https://api.anthropic.com/v1/messages',
-    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 64, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Antworte nur mit: OK' }] }),
-  });
-  if (status < 400) return true;
-  let msg = 'HTTP ' + status;
-  try { msg = JSON.parse(body).error?.message || msg; } catch { /* leer */ }
-  throw new Error(msg);
+/** Freien Satz mit der KI verstehen. null = keine KI eingerichtet oder nicht erreichbar. */
+async function ai(text) {
+  const provider = activeBrain(J());
+  if (!provider) return null;
+  history.push({ role: 'user', content: text });
+  while (history.length > 10) history.shift();
+  if (history[0]?.role !== 'user') history.shift();
+  let out;
+  try {
+    out = await think(provider, keyOf(J(), provider), systemPrompt(), history);
+  } catch (e) {
+    history.pop();
+    log(`KI (${provider}) Fehler: ${e.kind || ''} ${e.message}`);
+    if (e.kind === 'key') return { error: e.message + ' Bitte in den Einstellungen unter Jarvis prüfen.' };
+    if (e.kind === 'credit') return { error: 'Das Claude-Guthaben ist aufgebraucht.' };
+    if (e.kind === 'limit') return { error: 'Mein kostenloses Tageslimit ist erreicht. Bis morgen kann ich nur die eingebauten Befehle.' };
+    return { error: 'Ich erreiche mein KI-Gehirn gerade nicht. Ist das Internet da?' };
+  }
+  const said = [];
+  for (const c of out.calls) {
+    const cmd = TOOL_CMD[c.name]?.(c.args || {});
+    const res = cmd ? await local(cmd) : null;
+    if (res && typeof res === 'object' && res.confirm) { history.push({ role: 'assistant', content: res.confirm }); return res; }
+    said.push(res || 'Das kann ich leider nicht.');
+  }
+  const answer = said.length ? said.join(' ') : out.text || 'Das kann ich leider nicht.';
+  history.push({ role: 'assistant', content: answer });
+  return answer;
 }
+const log = (m) => { if (isApp) invoke('speech_log', { msg: m }).catch(() => {}); };
+
+/** Einstellungen: Schluessel pruefen */
+export const testKey = (provider, key) => testBrainKey(provider, key);
 
 // ---------------------------------------------------------------- Start
 export function initJarvis(c) {
@@ -545,4 +557,4 @@ export function initJarvis(c) {
   restartWake();
 }
 export const wakeError = () => wakeErr;
-export { local as runCommand, overlay as _overlay };
+export { local as runCommand, overlay as _overlay, ai as _ai };

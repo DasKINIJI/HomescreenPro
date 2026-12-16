@@ -56,7 +56,7 @@ const DEFAULTS = {
   gallery: { dirs: [] },
   spotify: { clientId: '', pinned: [] },
   rightMode: 'today',
-  jarvis: { enabled: false, wake: 'Jarvis', title: 'Sir', voice: '', rate: 1.05, pitch: 0.95, sens: 0.5, chime: true, apiKey: '' },
+  jarvis: { enabled: false, wake: 'Jarvis', title: 'Sir', voice: '', rate: 1.05, pitch: 0.95, sens: 0.5, chime: true, apiKey: '', brain: '', groqKey: '', geminiKey: '' },
   shortcuts: [],
   focus: { withPomodoro: true, dnd: true, muteDiscord: false, hidePanel: true },
   profiles: [],

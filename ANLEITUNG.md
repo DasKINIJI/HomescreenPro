@@ -108,11 +108,17 @@ Befehle, die immer gehen (ohne Internet-KI):
 
 **Einstellungen → „Jarvis & Mikrofon“:** Mikrofon auswählen, Eingangslautstärke, Pegelanzeige, Spracherkennung testen, Aktivierungswort, Empfindlichkeit, Anrede („Sir“), Windows-Stimme, Tempo und Tonhöhe.
 
-**Schlaue Antworten (freiwillig):** Mit einem Claude-API-Schlüssel (console.anthropic.com, kostet pro Frage meist unter einem Cent) beantwortet Jarvis auch freie Fragen.
+**KI-Gehirn (neu in 1.2.8, kostenlos):** Damit versteht Jarvis ganz normale Sätze („Mach mal was Ruhiges von Linkin Park an und stell einen Timer auf 10 Minuten“) und beantwortet Fragen. Die KI läuft beim Anbieter im Internet, dein PC wird nicht langsamer.
+1. Öffne **console.groq.com** und melde dich an (z. B. mit Google). Kostet nichts, keine Kreditkarte.
+2. Links **„API Keys“** → **„Create API Key“**, Name z. B. „Jarvis“.
+3. Den Schlüssel (beginnt mit `gsk_`) kopieren.
+4. Im Homescreen: Einstellungen → **Jarvis & Mikrofon** → **Groq-Schlüssel** einfügen → **„Prüfen“**. Fertig.
+
+Kostenlos gibt es bei Groq etwa 300 Befehle am Tag. Ist das Limit erreicht oder kein Internet da, nimmt Jarvis automatisch die festen Befehle. Alternativ geht **Google Gemini** (aistudio.google.com → „Get API key“, ebenfalls kostenlos; Google darf die Anfragen dann aber zur Verbesserung nutzen) oder **Claude** (kostet Guthaben, am klügsten).
 
 **Wenn Jarvis nicht reagiert:** Windows-Einstellungen → Datenschutz und Sicherheit → **Spracherkennung → „Online-Spracherkennung“ an**, und unter **Mikrofon → „Desktop-Apps den Zugriff erlauben“** an. Die Knöpfe dafür sind in den Jarvis-Einstellungen.
 
-**Datenschutz:** Das Aktivierungswort erkennt Windows direkt auf dem PC. Nur freie Fragen gehen als Text an Claude, und nur mit Schlüssel.
+**Datenschutz:** Das Aktivierungswort erkennt Windows direkt auf dem PC. Ohne KI-Gehirn bleibt alles auf dem PC. Mit KI-Gehirn geht nur der erkannte Satz als Text an den Anbieter, nie eine Aufnahme.
 
 ## 5. Sicherung
 

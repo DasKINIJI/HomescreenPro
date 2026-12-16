@@ -173,14 +173,26 @@ function show(tab) {
         + row('Stimmhöhe', '', `<input type="range" id="jvPitch" min="0.5" max="1.5" step="0.05" value="${j.pitch}" style="width:200px">`)
         + row('Signalton', 'Kurzer Ton, wenn Jarvis zuhört.', `<label class="switch"><input type="checkbox" id="jvChime" ${j.chime ? 'checked' : ''}><span></span></label>`)
         + row('Ausprobieren', 'Oder Strg + Umschalt + J drücken bzw. Rechtsklick auf „' + esc(j.wake || 'Jarvis') + '“: Dann hört er ohne Aktivierungswort zu.', `<button class="btn" id="jvSay">${icon('play')} Stimme testen</button> <button class="btn primary" id="jvTalk">${icon('mic')} Jetzt sprechen</button>`)
-        + `<div class="section-label">Schlaue Antworten (optional)</div>`
-        + row('Claude-API-Schlüssel', 'Ohne Schlüssel kann Jarvis alle eingebauten Befehle. Mit Schlüssel beantwortet er auch freie Fragen („Erklär mir schwarze Löcher“).', `<input class="input" id="jvKey" type="password" value="${esc(j.apiKey)}" placeholder="sk-ant-…"> <button class="btn small" id="jvKeyTest">Prüfen</button>`)
-        + `<div class="help"><b>So bekommst du einen Schlüssel:</b><br>
-            1. Öffne <code>console.anthropic.com</code> und lege ein Konto an.<br>
-            2. Unter <b>„Billing“</b> etwas Guthaben aufladen (z. B. 5 €). Eine Frage kostet meist weniger als einen Cent.<br>
-            3. Unter <b>„API Keys“</b> → <b>„Create Key“</b>, den Schlüssel (beginnt mit <code>sk-ant-</code>) kopieren und oben einfügen.<br>
-            Der Schlüssel bleibt nur auf diesem PC gespeichert.</div>
-          <div class="help"><b>Datenschutz:</b> Das Aktivierungswort erkennt Windows direkt auf deinem PC, es wird nichts aufgenommen oder gespeichert. Erst nach „${esc(j.wake || 'Jarvis')}“ wird dein Befehl erkannt (mit der Windows-Spracherkennung). Eingebaute Befehle bleiben auf dem PC. Nur freie Fragen gehen als Text an Claude, und nur wenn ein Schlüssel eingetragen ist. Solange der Punkt bei „${esc(j.wake || 'Jarvis')}“ unten links leuchtet, hört das Mikrofon auf das Aktivierungswort.</div>`;
+        + `<div class="section-label">KI-Gehirn (versteht freie Sätze)</div>`
+        + `<div class="help">Ohne KI versteht Jarvis nur feste Befehle („Öffne Elden Ring“). Mit KI-Gehirn kannst du ganz normal reden („Mach mal was Ruhiges von Linkin Park an und stell einen Timer auf 10 Minuten“), und er beantwortet auch Fragen. Die KI läuft im Internet beim Anbieter, dein PC wird dadurch nicht langsamer. <b>Groq und Gemini sind kostenlos</b> (mit Tageslimit). Ist das Limit erreicht oder kein Internet da, nimmt Jarvis automatisch die festen Befehle.</div>`
+        + row('Gehirn', 'Automatisch = der erste Anbieter, für den unten ein Schlüssel eingetragen ist.', `<select class="input" id="jvBrain">
+            <option value="">Automatisch</option>
+            <option value="local">Nur feste Befehle (ohne Internet)</option>
+            <option value="groq">Groq (kostenlos, empfohlen)</option>
+            <option value="gemini">Google Gemini (kostenlos)</option>
+            <option value="claude">Claude (kostet Guthaben)</option></select>`)
+        + row('Groq-Schlüssel', 'Kostenlos, ohne Kreditkarte. Etwa 300 Befehle am Tag, sehr schnell. Beginnt mit gsk_', `<input class="input" id="jvKey_groq" type="password" value="${esc(j.groqKey)}" placeholder="gsk_…"> <button class="btn small" data-test="groq">Prüfen</button>`)
+        + `<div class="help"><b>So bekommst du den kostenlosen Groq-Schlüssel (2 Minuten):</b><br>
+            1. Öffne <code>console.groq.com</code> und melde dich an (z. B. mit deinem Google-Konto).<br>
+            2. Links auf <b>„API Keys“</b> → <b>„Create API Key“</b>, irgendeinen Namen eingeben (z. B. Jarvis).<br>
+            3. Den Schlüssel (beginnt mit <code>gsk_</code>) kopieren, oben einfügen und auf <b>„Prüfen“</b> klicken. Fertig.<br>
+            Laut Groq werden deine Anfragen nicht zum Trainieren von KI benutzt.</div>`
+        + row('Gemini-Schlüssel', 'Kostenlos, ohne Kreditkarte. Beginnt meist mit AIza', `<input class="input" id="jvKey_gemini" type="password" value="${esc(j.geminiKey)}" placeholder="AIza…"> <button class="btn small" data-test="gemini">Prüfen</button>`)
+        + `<div class="help"><b>Gemini-Schlüssel:</b> <code>aistudio.google.com</code> öffnen, mit Google anmelden, links <b>„Get API key“</b> → <b>„Create API key“</b>, kopieren und oben einfügen.<br>
+            Hinweis: Bei der kostenlosen Stufe darf Google die Anfragen zur Verbesserung seiner Dienste nutzen. Sag Jarvis darum nichts Privates.</div>`
+        + row('Claude-Schlüssel', 'Am klügsten, kostet aber Guthaben (meist unter einem Cent pro Frage).', `<input class="input" id="jvKey_claude" type="password" value="${esc(j.apiKey)}" placeholder="sk-ant-…"> <button class="btn small" data-test="claude">Prüfen</button>`)
+        + `<div class="help"><b>Claude-Schlüssel:</b> <code>console.anthropic.com</code> → Konto anlegen → unter „Billing“ Guthaben aufladen → „API Keys“ → „Create Key“. Alle Schlüssel bleiben nur auf diesem PC gespeichert.</div>
+          <div class="help"><b>Datenschutz:</b> Das Aktivierungswort erkennt Windows direkt auf deinem PC, es wird nichts aufgenommen oder gespeichert. Erst nach „${esc(j.wake || 'Jarvis')}“ wird dein Befehl erkannt (mit der Windows-Spracherkennung). Ohne KI-Gehirn bleibt alles auf dem PC. Mit KI-Gehirn geht nur der erkannte Satz als Text an den gewählten Anbieter, nie eine Aufnahme deiner Stimme. Solange der Punkt bei „${esc(j.wake || 'Jarvis')}“ unten links leuchtet, hört das Mikrofon auf das Aktivierungswort.</div>`;
       break;
     }
     case 'focus':
@@ -574,12 +586,28 @@ function bind(tab) {
     JV.refreshEngine().then(() => { if (content.contains(pack)) renderPack(); });
     $('#jvSay').onclick = () => JV.speak(`Alle Systeme bereit${j.title ? ', ' + j.title : ''}. Womit kann ich dienen?`);
     $('#jvTalk').onclick = () => { close(); JV.converse({ greet: false }); };
-    $('#jvKey').onchange = (e) => { j.apiKey = e.target.value.trim(); saveJ(); toast(j.apiKey ? 'Schlüssel gespeichert' : 'Schlüssel entfernt'); };
-    $('#jvKeyTest').onclick = async () => {
-      const k = $('#jvKey').value.trim();
-      if (!k) return toast('Bitte zuerst einen Schlüssel eintragen', true);
-      try { await JV.testKey(k); j.apiKey = k; saveJ(); toast('Schlüssel funktioniert!'); } catch (e) { toast('Schlüssel geht nicht: ' + e.message, true); }
-    };
+    const brainSel = $('#jvBrain');
+    brainSel.value = j.brain || '';
+    brainSel.onchange = () => { j.brain = brainSel.value; saveJ(); toast(j.brain === 'local' ? 'Jarvis nutzt nur die festen Befehle' : 'Gehirn gespeichert'); };
+    const field = (p) => (p === 'claude' ? 'apiKey' : p + 'Key');
+    for (const p of ['groq', 'gemini', 'claude']) {
+      $('#jvKey_' + p).onchange = (e) => { j[field(p)] = e.target.value.trim(); saveJ(); toast(j[field(p)] ? 'Schlüssel gespeichert' : 'Schlüssel entfernt'); };
+    }
+    content.querySelectorAll('[data-test]').forEach((b) => {
+      b.onclick = async () => {
+        const p = b.dataset.test, k = $('#jvKey_' + p).value.trim();
+        if (!k) return toast('Bitte zuerst einen Schlüssel eintragen', true);
+        b.disabled = true;
+        try {
+          await JV.testKey(p, k);
+          j[field(p)] = k;
+          if (!j.brain || j.brain === 'local') { j.brain = p; brainSel.value = p; }
+          saveJ();
+          toast('Schlüssel funktioniert! Jarvis nutzt jetzt ' + ({ groq: 'Groq', gemini: 'Gemini', claude: 'Claude' }[j.brain] || p) + '.');
+        } catch (e) { toast('Schlüssel geht nicht: ' + e.message, true); }
+        b.disabled = false;
+      };
+    });
   }
 
   if (tab === 'focus') {

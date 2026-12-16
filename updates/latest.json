@@ -1,11 +1,11 @@
 {
-  "version": "1.2.7",
-  "notes": "Jarvis: nat\u00fcrliche Stimmen laden jetzt korrekt (Pfad-Fehler unter Windows behoben), Fehlerbericht in den Einstellungen.",
-  "pub_date": "2026-12-16T23:06:27Z",
+  "version": "1.2.8",
+  "notes": "Jarvis versteht jetzt freie Sätze mit einem kostenlosen KI-Gehirn (Groq oder Gemini).",
+  "pub_date": "2026-12-16T23:28:26Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUZSbGpyWGljUkN0M3dwYWlGOUtXcjByakRkNnNhdTZuRlZaNXp2Z3BJNnc4SGkrbWRFVUFxakVzNGhuZU1JcGtBdnh5Uzdrc0Q5MnI4cExLZTVOSGdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDYyMzg2CWZpbGU6SG9tZXNjcmVlbl8xLjIuN194NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjcKZ091Tk9qSDV5UjdyT0FmUUVlUjNEV2RxSUp4S1FPVzkrTTZvRE9Ha01ETTV6MlRJcUt5MmNqN2Vqbll2UE9COVdtR0dNbVFWSHlYNmovU0VpT0RqQnc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.7_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaU9SU3VXTnZ3ZWcwanJFL2IvOG5wM3VUS2xXVG1acW5uR3RoOUxLcDB3SjkrYm9KRitsMW15TnlISUM4NWtYS2ZqSk5vcEcyY0htMWtyd1MwcEFwbGdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDYzNjk5CWZpbGU6SG9tZXNjcmVlbl8xLjIuOF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjgKdDBBY1FlK05DZWdGOENOdS9OVzlxNi9lMFBNUGVUZlVZYm5DS3NwZkU4Uk5KY05BbWh3ZXlLUHYvMVVHTmNOZnR5Yng4L2d1MllzcVJINXFXTWg2RHc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.8_x64-setup.exe"
     }
   }
 }

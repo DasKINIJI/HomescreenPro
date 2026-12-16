@@ -38,7 +38,7 @@ const DEFAULTS = {
   weather: { city: 'Berlin', region: 'Berlin', lat: 52.5244, lon: 13.4105 },
   icsUrls: [],
   discordServer: '',
-  riot: { riotId: '', region: 'euw1', apiKey: '' },
+  riot: { riotId: '', region: 'euw1', apiKey: '', installDir: '' },
   streamers: [],
   pingHost: '1.1.1.1',
   bg: { mode: 'none', dim: 55, url: '' },
@@ -95,6 +95,7 @@ function merge(def, val) {
 }
 
 export const settings = merge(DEFAULTS, load(KEY, {}));
+if (!settings.riot.riotId) settings.riot.riotId = '';
 // neue Widgets aus spaeteren Versionen ergaenzen
 for (const id of Object.keys(WIDGETS)) {
   if (!settings.layout.find((w) => w.id === id)) settings.layout.push({ id, size: NEW_SIZES[id] || 'm', on: true });

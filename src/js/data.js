@@ -220,9 +220,81 @@ export const RIOT_REGIONS = { euw1: 'EU West', eun1: 'EU Nordic & East', na1: 'N
 async function riot(url) {
   return JSON.parse(await invoke('fetch_text', { url, headers: { 'X-Riot-Token': settings.riot.apiKey.trim() } }));
 }
+// Region-Kuerzel wie bei League of Graphs / op.gg
+export const LOG_REGIONS = { euw1: 'euw', eun1: 'eune', na1: 'na', tr1: 'tr', kr: 'kr', br1: 'br', oc1: 'oce' };
+
+/** Liest Riot-ID und Region aus einem League-of-Graphs-Link. */
+export function parseProfileUrl(url) {
+  const m = String(url).match(/leagueofgraphs\.com\/(?:[a-z]{2}\/)?summoner\/([a-z]+)\/([^/?#]+)/i);
+  if (!m) return null;
+  const region = Object.entries(LOG_REGIONS).find(([, v]) => v === m[1].toLowerCase())?.[0] || 'euw1';
+  const raw = decodeURIComponent(m[2].replace(/\+/g, ' '));
+  const i = raw.lastIndexOf('-');
+  if (i < 1) return null;
+  return { riotId: `${raw.slice(0, i)}#${raw.slice(i + 1)}`, region };
+}
+export function profileUrl() {
+  const r = settings.riot;
+  if (!r.riotId.includes('#')) return '';
+  const [n, t] = r.riotId.split('#');
+  return `https://www.leagueofgraphs.com/summoner/${LOG_REGIONS[r.region] || 'euw'}/${encodeURIComponent(n.trim()).replace(/%20/g, '+')}-${encodeURIComponent(t.trim())}`;
+}
+
+// ---------- Daten aus dem League-Client (ohne Schluessel) ----------
+const LCACHE = 'homescreen.league.cache.v1';
+async function lcu(path) {
+  return JSON.parse(await invoke('lcu_get', { path, installDir: settings.riot.installDir || null }));
+}
+let champMap = null;
+async function champions(ver) {
+  if (champMap) return champMap;
+  try {
+    const d = JSON.parse(await invoke('fetch_text', { url: `https://ddragon.leagueoflegends.com/cdn/${ver}/data/de_DE/champion.json` }));
+    champMap = {};
+    for (const c of Object.values(d.data)) champMap[c.key] = c.id;
+  } catch { champMap = {}; }
+  return champMap;
+}
+async function loadFromClient() {
+  try {
+    const summ = await lcu('/lol-summoner/v1/current-summoner');
+    const [ranked, hist, versions] = await Promise.all([
+      lcu('/lol-ranked/v1/current-ranked-stats').catch(() => ({ queues: [] })),
+      lcu('/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=9').catch(() => ({ games: { games: [] } })),
+      invoke('fetch_text', { url: 'https://ddragon.leagueoflegends.com/api/versions.json' }).then(JSON.parse).catch(() => ['15.1.1']),
+    ]);
+    const cm = await champions(versions[0]);
+    const entries = (ranked.queues || []).filter((q) => q.tier && q.tier !== 'NONE')
+      .map((q) => ({ queueType: q.queueType, tier: q.tier, rank: q.division, leaguePoints: q.leaguePoints, wins: q.wins, losses: q.losses }));
+    const matches = (hist.games?.games || []).map((g) => {
+      const p = g.participants?.[0] || {}; const st = p.stats || {};
+      return { champ: cm[String(p.championId)] || 'Unknown', k: st.kills, d: st.deaths, a: st.assists, win: !!st.win, queue: g.queueId, end: g.gameCreation + (g.gameDuration || 0) * 1000, dur: g.gameDuration };
+    }).sort((a, b) => b.end - a.end).slice(0, 8);
+    const data = {
+      name: summ.gameName || summ.displayName, tag: summ.tagLine || '', level: summ.summonerLevel, icon: summ.profileIconId,
+      ver: versions[0], entries, matches, source: 'client', at: Date.now(),
+    };
+    localStorage.setItem(LCACHE, JSON.stringify(data));
+    if (data.tag && !settings.riot.riotId) { settings.riot.riotId = `${data.name}#${data.tag}`; }
+    state.league = data; state.leagueError = null; state.leagueNote = null;
+  } catch (e) {
+    const cached = JSON.parse(localStorage.getItem(LCACHE) || 'null');
+    if (cached) {
+      state.league = cached;
+      state.leagueNote = `Stand: ${new Date(cached.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })} · öffne den League-Client zum Aktualisieren`;
+      state.leagueError = null;
+    } else {
+      state.league = null;
+      state.leagueError = String(e).includes('CLIENT_CLOSED') ? 'CLIENT_CLOSED' : 'Daten aus dem League-Client konnten nicht gelesen werden.';
+    }
+  }
+}
+
 export async function loadLeague() {
   const r = settings.riot;
-  if (!r.riotId || !r.apiKey) { state.league = null; state.leagueError = null; emit('league'); return; }
+  if (!r.apiKey) { await loadFromClient(); emit('league'); return; }
+  state.leagueNote = null;
+  if (!r.riotId) { state.leagueError = 'Riot-ID fehlt (Einstellungen → League of Legends).'; emit('league'); return; }
   const [name, tag] = r.riotId.split('#').map((x) => x.trim());
   if (!tag) { state.leagueError = 'Riot-ID bitte mit # angeben, z. B. Name#EUW'; emit('league'); return; }
   const route = RIOT_ROUTING[r.region] || 'europe';
@@ -243,7 +315,7 @@ export async function loadLeague() {
         if (p) matches.push({ champ: p.championName, k: p.kills, d: p.deaths, a: p.assists, win: p.win, queue: m.info.queueId, end: m.info.gameEndTimestamp || m.info.gameCreation, dur: m.info.gameDuration });
       } catch { /* einzelnes Spiel ueberspringen */ }
     }
-    state.league = { name: acc.gameName, tag: acc.tagLine, level: summ.summonerLevel, icon: summ.profileIconId, ver: versions[0], entries, matches };
+    state.league = { name: acc.gameName, tag: acc.tagLine, level: summ.summonerLevel, icon: summ.profileIconId, ver: versions[0], entries, matches, source: 'api' };
     state.leagueError = null;
   } catch (e) {
     const msg = String(e);
@@ -296,7 +368,7 @@ export function startPolling() {
   timers.push(setInterval(pollPing, 5000));
   timers.push(setInterval(pollTemps, 10000));
   timers.push(setInterval(pollAudio, 5000));
-  timers.push(setInterval(loadLeague, 10 * 60 * 1000));
+  timers.push(setInterval(loadLeague, 2 * 60 * 1000));
   timers.push(setInterval(loadStreams, 3 * 60 * 1000));
   timers.push(setInterval(pollStats, 2000));
   timers.push(setInterval(pollMedia, 2000));

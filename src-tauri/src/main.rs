@@ -155,6 +155,56 @@ fn split_args(s: &str) -> Vec<String> {
     out
 }
 
+/// Liest Daten aus dem laufenden League-Client (offizielle lokale Schnittstelle, die auch
+/// Porofessor, Blitz usw. nutzen). Kein API-Schluessel noetig, kein Zugriff auf das Spiel selbst.
+#[tauri::command]
+async fn lcu_get(path: String, install_dir: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let mut dirs: Vec<String> = Vec::new();
+        if let Some(d) = install_dir.filter(|d| !d.trim().is_empty()) {
+            dirs.push(d);
+        }
+        for drive in ["C", "D", "E", "F"] {
+            dirs.push(format!("{drive}:\\Riot Games\\League of Legends"));
+        }
+        let lock = dirs
+            .iter()
+            .find_map(|d| std::fs::read_to_string(std::path::Path::new(d).join("lockfile")).ok())
+            .ok_or_else(|| "CLIENT_CLOSED".to_string())?;
+        let parts: Vec<&str> = lock.trim().split(':').collect();
+        if parts.len() < 5 {
+            return Err("CLIENT_CLOSED".into());
+        }
+        let (port, pw) = (parts[2], parts[3]);
+        let auth = base64::engine::general_purpose::STANDARD.encode(format!("riot:{pw}"));
+        // Der Client nutzt ein eigenes Zertifikat nur fuer 127.0.0.1
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(ureq::tls::TlsConfig::builder().disable_verification(true).build())
+            .timeout_global(Some(std::time::Duration::from_secs(8)))
+            .build()
+            .into();
+        let url = format!("https://127.0.0.1:{port}{path}");
+        let mut resp = agent
+            .get(&url)
+            .header("Authorization", format!("Basic {auth}"))
+            .header("Accept", "application/json")
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(code) => format!("HTTP {code}"),
+                ureq::Error::Io(_) | ureq::Error::ConnectionFailed => "CLIENT_CLOSED".into(),
+                other => other.to_string(),
+            })?;
+        resp.body_mut()
+            .with_config()
+            .limit(20 * 1024 * 1024)
+            .read_to_string()
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn net_stats(state: State<AppState>) -> extras::NetStats {
     state.net.lock().unwrap().stats()
@@ -427,6 +477,7 @@ fn main() {
             move_to_monitor,
             minimize_window,
             net_stats,
+            lcu_get,
             ping,
             temps,
             power,

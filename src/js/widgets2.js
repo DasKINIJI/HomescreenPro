@@ -2,7 +2,7 @@
 import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, todos, saveTodos, playtime, alarms, saveAlarms, uid } from './store.js';
-import { state, on, loadLeague, loadStreams, pollAudio, dayKey, pad } from './data.js';
+import { state, on, loadLeague, loadStreams, pollAudio, dayKey, pad, profileUrl } from './data.js';
 import { toast, openSettings } from './ui.js';
 import { esc } from './widgets.js';
 
@@ -91,13 +91,18 @@ export const WIDGETS2 = {
   league: {
     mount(body, head) {
       head.querySelector('.title').textContent = 'League of Legends';
-      head.querySelector('.actions').innerHTML = `<button class="icon-btn" data-r title="Aktualisieren">${icon('refresh')}</button><button class="icon-btn" data-s title="Einrichten">${icon('settings')}</button>`;
+      head.querySelector('.actions').innerHTML = `<button class="btn small" data-log title="Profil auf League of Graphs öffnen">League of Graphs ${icon('external')}</button><button class="icon-btn" data-r title="Aktualisieren">${icon('refresh')}</button><button class="icon-btn" data-s title="Einrichten">${icon('settings')}</button>`;
       head.querySelector('[data-r]').onclick = () => loadLeague();
+      head.querySelector('[data-log]').onclick = () => {
+        const u = profileUrl();
+        if (!u) return openSettings('league');
+        invoke('launch', { target: u, args: '' });
+      };
       head.querySelector('[data-s]').onclick = () => openSettings('league');
       const draw = () => {
         const L = state.league;
-        if (!settings.riot.riotId || !settings.riot.apiKey) {
-          body.innerHTML = `<div class="empty"><b style="color:var(--text)">Rang & letzte Spiele anzeigen</b>Trage deine Riot-ID und einen kostenlosen Riot-API-Schlüssel ein (dauert 2 Minuten).<button class="btn small primary" data-set>Einrichten</button></div>`;
+        if (!L && state.leagueError === 'CLIENT_CLOSED') {
+          body.innerHTML = `<div class="empty"><b style="color:var(--text)">Starte einmal den League-Client</b>Dein Rang und deine letzten Spiele werden automatisch aus dem Client gelesen, kein Schlüssel nötig. Danach bleiben die Daten auch sichtbar, wenn der Client zu ist.<button class="btn small" data-set>Einstellungen</button></div>`;
           body.querySelector('[data-set]').onclick = () => openSettings('league');
           return;
         }
@@ -115,7 +120,7 @@ export const WIDGETS2 = {
           <div class="lol-top">
             <img class="lol-icon" src="https://ddragon.leagueoflegends.com/cdn/${L.ver}/img/profileicon/${L.icon}.png" alt="" onerror="this.style.visibility='hidden'">
             <div><b style="font-size:16px">${esc(L.name)}</b> <span style="color:var(--muted)">#${esc(L.tag)}</span><div style="color:var(--muted);font-size:12px">Level ${L.level}${L.matches.length ? ` · letzte ${L.matches.length}: <b style="color:var(--text)">${wins}S ${L.matches.length - wins}N</b>` : ''}</div></div>
-            ${state.leagueError ? `<span style="margin-left:auto;color:var(--warn);font-size:11.5px">${esc(state.leagueError)}</span>` : ''}
+            ${state.leagueError ? `<span style="margin-left:auto;color:var(--warn);font-size:11.5px">${esc(state.leagueError)}</span>` : state.leagueNote ? `<span style="margin-left:auto;color:var(--dim);font-size:11px;text-align:right">${esc(state.leagueNote)}</span>` : ''}
           </div>
           <div class="lol-ranks">${rank(solo, 'Solo/Duo')}${rank(flex, 'Flex')}</div>
           <div class="lol-matches">${L.matches.map((m) => `

@@ -3,7 +3,7 @@ import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings } from './store.js';
 import { EFFECTS } from './effects.js';
-import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS } from './data.js';
+import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS, parseProfileUrl } from './data.js';
 import { saveBgFile, applyBackground } from './background.js';
 import { toast, setSettingsOpener } from './ui.js';
 import { esc } from './widgets.js';
@@ -182,12 +182,16 @@ function show(tab) {
           <div class="help">Hier musst du <b>nichts einrichten</b>. Der Homescreen liest den aktuellen Song über die Windows-Mediensteuerung aus (dieselbe, die beim Drücken der Lautstärketasten erscheint). Starte einfach Musik in der Spotify-App. Play/Pause/Weiter funktionieren auch, und andere Player (z. B. YouTube im Browser) werden ebenfalls erkannt.</div>`;
       break;
     case 'league':
-      html = head('League of Legends', 'Rang, Winrate und letzte Spiele über die offizielle Riot-Schnittstelle.')
+      html = head('League of Legends', 'Rang, Winrate und letzte Spiele. Funktioniert ohne Schlüssel: Die Daten kommen direkt aus deinem League-Client.')
+        + row('League-of-Graphs-Link', 'Füge den Link zu deinem Profil ein, dann werden Name und Region automatisch übernommen.', `<input class="input" id="logUrl" placeholder="https://www.leagueofgraphs.com/summoner/euw/…">`)
         + row('Riot-ID', 'Dein Name mit Tag, wie im Client oben rechts, z. B. Name#EUW', `<input class="input" id="riotId" value="${esc(settings.riot.riotId)}" placeholder="Name#TAG">`)
         + row('Region', '', `<select id="riotRegion">${Object.entries(RIOT_REGIONS).map(([k, v]) => `<option value="${k}" ${settings.riot.region === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`)
-        + row('Riot-API-Schlüssel', 'Beginnt mit RGAPI-', `<input class="input" id="riotKey" value="${esc(settings.riot.apiKey)}" placeholder="RGAPI-…" type="password">`)
+        + row('League-Ordner (optional)', 'Nur nötig, wenn League nicht unter C:\\Riot Games\\League of Legends installiert ist.', `<input class="input" id="riotDir" value="${esc(settings.riot.installDir || '')}" placeholder="z. B. D:\\Spiele\\League of Legends">`)
+        + row('Riot-API-Schlüssel (optional)', 'Nur nötig, wenn die Daten auch ohne offenen Client aktuell sein sollen. Beginnt mit RGAPI-', `<input class="input" id="riotKey" value="${esc(settings.riot.apiKey)}" placeholder="RGAPI-…" type="password">`)
         + `<div class="add-row" style="margin-top:6px"><button class="btn small primary" id="riotSave">${icon('check')} Speichern & laden</button></div>
-          <div class="help"><b>So bekommst du den kostenlosen Schlüssel (2 Minuten):</b><br>
+          <div class="help"><b>Ohne Schlüssel (empfohlen):</b> Starte einfach den League-Client. Der Homescreen liest Rang und letzte Spiele über die offizielle lokale Schnittstelle des Clients, dieselbe, die auch Porofessor oder Blitz nutzen. Das ist von Riot erlaubt und berührt das Spiel und Vanguard nicht. Wenn der Client geschlossen ist, siehst du den letzten Stand.<br>
+            Den Knopf „League of Graphs“ im Widget öffnet dein Profil dort im Browser. Die Seite selbst lässt sich nicht automatisch auslesen, weil sie Programme mit einer Bot-Sperre blockiert.</div>
+          <div class="help"><b>Optional, so bekommst du einen Riot-Schlüssel (2 Minuten):</b><br>
             1. Öffne <code>developer.riotgames.com</code> und melde dich mit deinem normalen Riot-Konto an.<br>
             2. Auf der Startseite steht <b>„Development API Key“</b>. Klick auf <b>„Regenerate API Key“</b> und dann auf <b>Kopieren</b>.<br>
             3. Hier einfügen und speichern.<br>
@@ -357,8 +361,15 @@ function bind(tab) {
   }
 
   if (tab === 'league') {
+    $('#logUrl').onchange = (e) => {
+      const p = parseProfileUrl(e.target.value.trim());
+      if (!p) return toast('Link nicht erkannt. Bitte den ganzen Link von League of Graphs einfügen.', true);
+      $('#riotId').value = p.riotId; $('#riotRegion').value = p.region;
+      settings.riot.riotId = p.riotId; settings.riot.region = p.region; saveSettings('riot');
+      toast('Übernommen: ' + p.riotId);
+    };
     $('#riotSave').onclick = () => {
-      settings.riot = { riotId: $('#riotId').value.trim(), region: $('#riotRegion').value, apiKey: $('#riotKey').value.trim() };
+      settings.riot = { riotId: $('#riotId').value.trim(), region: $('#riotRegion').value, apiKey: $('#riotKey').value.trim(), installDir: $('#riotDir').value.trim() };
       saveSettings('riot'); loadLeague(); toast('Gespeichert, Daten werden geladen …');
     };
   }

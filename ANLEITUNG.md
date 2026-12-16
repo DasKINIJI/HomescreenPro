@@ -2,7 +2,7 @@
 
 ## 1. Installieren (2 Minuten)
 
-1. **`Homescreen_1.1.0_x64-setup.exe`** doppelt anklicken.
+1. **`Homescreen_1.1.1_x64-setup.exe`** doppelt anklicken.
 2. Windows zeigt eventuell eine blaue Warnung: *„Der Computer wurde durch Windows geschützt“*.
    Das passiert bei allen Programmen ohne gekaufte Signatur.
    Klicke auf **„Weitere Informationen“** und dann auf **„Trotzdem ausführen“**.

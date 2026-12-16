@@ -60,6 +60,7 @@ function mock(cmd, args) {
     case 'temps': return { cpu: 52 + Math.random() * 4, gpu: 61 + Math.random() * 3, gpu_name: 'NVIDIA GeForce RTX 4070' };
     case 'audio_state': return { volume: 0.42, muted: false, devices: [{ id: 'a', name: 'Lautsprecher (Realtek)', default: true }, { id: 'b', name: 'Headset (HyperX Cloud II)', default: false }] };
     case 'set_volume': case 'set_mute': case 'set_audio_device': return true;
+    case 'lcu_get': return Promise.reject('CLIENT_CLOSED');
     case 'app_version': return '1.1.0';
     case 'check_update': return null;
     case 'process_running': return args.names.map((n) => /discord|steam/i.test(n));

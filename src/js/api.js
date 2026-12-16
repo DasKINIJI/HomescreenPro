@@ -64,7 +64,15 @@ function mock(cmd, args) {
     case 'app_version': return '1.1.0';
     case 'check_update': return null;
     case 'process_running': return args.names.map((n) => /discord|steam/i.test(n));
-    case 'fetch_text': if (/riotgames|decapi|youtube/.test(args.url)) return Promise.reject(new Error('Vorschau')); return fetch(args.url).then((r) => {
+    case 'steam_library': return [{ appid: '730', name: 'Counter-Strike 2', exes: ['cs2.exe'] }, { appid: '1172470', name: 'Apex Legends', exes: ['r5apex.exe'] }, { appid: '252490', name: 'Rust', exes: ['RustClient.exe'] }];
+    case 'list_media': return Array.from({ length: 7 }, (_, i) => ({ path: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='320' height='180'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='hsl(${i * 47},70%,45%)'/><stop offset='1' stop-color='hsl(${i * 47 + 60},70%,25%)'/></linearGradient></defs><rect width='320' height='180' fill='url(#g)'/></svg>`)}`, name: `Screenshot ${i + 1}.png`, modified: Date.now() - i * 3.6e6, video: false, size: 2.1e6 }));
+    case 'start_apps': return [{ name: 'Spotify', path: 'spotify.lnk' }, { name: 'OBS Studio', path: 'obs.lnk' }];
+    case 'search_files': return [{ name: 'Hausaufgaben.docx', path: 'C:/x', dir: false }];
+    case 'idle_seconds': return 0;
+    case 'riot_client_get': return Promise.reject('CLIENT_CLOSED');
+    case 'fetch_text': if (/leagueoflegends\.com/.test(args.url)) return mockNews();
+      if (/henrikdev/.test(args.url)) return mockVal(args.url);
+      if (/riotgames|decapi|youtube/.test(args.url)) return Promise.reject(new Error('Vorschau')); return fetch(args.url).then((r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     });
@@ -73,4 +81,18 @@ function mock(cmd, args) {
     case 'launch': console.log('launch', args); return null;
     default: return null;
   }
+}
+
+function mockNews() {
+  const items = [
+    { title: 'League of Legends – Patchnotizen 26.24', publishedAt: '2026-12-08T19:00:00.000Z', action: { type: 'weblink', payload: { url: '/de-de/news/game-updates/league-of-legends-patch-26-24-notes/' } }, media: { url: '' }, category: { title: 'Spiel-Updates' } },
+    { title: 'League-Jahresrückblick 2026', publishedAt: '2026-12-01T17:00:00.000Z', action: { payload: { url: '/de-de/news/community/jahresrueckblick/' } }, category: { title: 'Community' } },
+    { title: 'Teaser zu „League of Legends: New Dawn“', publishedAt: '2026-11-14T21:30:00.000Z', action: { payload: { url: 'https://www.youtube.com/watch?v=x' } }, category: { title: 'Media' } },
+  ];
+  return `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { page: { blades: [{ items }] } } } })}</script></html>`;
+}
+function mockVal(url) {
+  if (/mmr/.test(url)) return JSON.stringify({ data: { account: { name: 'Beispiel', tag: 'EUW', puuid: 'p1' }, current: { tier: { id: 14, name: 'Gold 2' }, rr: 47, last_change: 18 }, peak: { tier: { id: 17, name: 'Platinum 2' }, season: { short: 'e9a3' } } } });
+  if (/matches/.test(url)) return JSON.stringify({ data: ['Ascent', 'Bind', 'Haven', 'Lotus', 'Split'].map((map, i) => ({ metadata: { map, mode: i === 3 ? 'Unrated' : 'Competitive', game_start: Date.now() / 1000 - i * 7200 }, players: { all_players: [{ puuid: 'p1', team: 'Red', character: 'Jett', stats: { kills: 18 - i, deaths: 12 + i % 3, assists: 4 + i }, assets: { agent: { small: '' } } }] }, teams: { red: { has_won: i % 2 === 0, rounds_won: i % 2 ? 9 : 13 }, blue: { has_won: i % 2 === 1, rounds_won: i % 2 ? 13 : 9 } } })) });
+  return JSON.stringify({ data: { account_level: 142, card: '' } });
 }

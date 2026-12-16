@@ -1,13 +1,16 @@
 // Hauptprogramm der Oberflaeche: baut Seitenleiste, Kopfbereich, Widgets und rechte Leiste auf.
 import { icon } from './icons.js';
 import { invoke, isApp, listen, onFileDrop } from './api.js';
-import { settings, saveSettings, onSettings, WIDGETS, SIZES, uid } from './store.js';
+import { settings, saveSettings, onSettings, WIDGETS, SIZES, uid, activeProfile } from './store.js';
 import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, loadWeather, refreshDiscord } from './data.js';
 import { applyEffect, currentSeason, activeEffect, SEASONS } from './effects.js';
 import { WIDGET_IMPL, esc, weatherInfo, isoWeek } from './widgets.js';
 import { WIDGETS2 } from './widgets2.js';
+import { WIDGETS3 } from './widgets3.js';
 import { applyBackground } from './background.js';
-Object.assign(WIDGET_IMPL, WIDGETS2);
+import { startPolling2, getApps } from './data2.js';
+import { setFocus } from './focus.js';
+Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3);
 import { initSettings, open as openSettingsModal, BACKGROUNDS, prettyKey } from './settings.js';
 import { toast } from './ui.js';
 
@@ -47,6 +50,8 @@ const PAGES = {
   calendar: { name: 'Kalender', icon: 'calendar' },
   notes: { name: 'Notizen', icon: 'note' },
   games: { name: 'Spiele', icon: 'gamepad' },
+  gallery: { name: 'Screenshots', icon: 'image' },
+  stats: { name: 'Statistik', icon: 'chart' },
 };
 let page = 'home';
 const pageCleanups = {};
@@ -94,6 +99,42 @@ function makeCard(id, size, full = false) {
 }
 
 let gridCleanups = [];
+// ---------------------------------------------------------------- Profile (Gaming, Arbeit, Chill …)
+function renderProfiles() {
+  const bar = $('#profileBar');
+  bar.innerHTML = settings.profiles.map((p) => `<button data-prof="${p.id}" class="${p.id === settings.activeProfile ? 'on' : ''}" title="${settings.profileAuto && p.from ? 'Automatisch ab ' + p.from + ' Uhr' : 'Profil wechseln'}">${icon(p.icon || 'grid')} ${esc(p.name)}</button>`).join('')
+    + `<span class="pb-auto ${settings.profileAuto ? 'on' : ''}" title="${settings.profileAuto ? 'Wechselt automatisch nach Uhrzeit' : 'Automatischer Wechsel ist aus'}">${icon('clock')} ${settings.profileAuto ? 'Auto' : ''}</span>`
+    + `<button class="pb-set" data-pset title="Profile bearbeiten">${icon('edit')}</button>`;
+  bar.querySelectorAll('[data-prof]').forEach((b) => (b.onclick = () => switchProfile(b.dataset.prof)));
+  bar.querySelector('[data-pset]').onclick = () => openSettingsModal('profiles');
+}
+export function switchProfile(id, quiet) {
+  const p = settings.profiles.find((x) => x.id === id);
+  if (!p || id === settings.activeProfile) return;
+  settings.activeProfile = id;
+  settings.layout = p.layout;
+  saveSettings('layout');
+  renderGrid(); renderProfiles(); renderEditHint();
+  if (!quiet) toast(`Profil: ${p.name}`);
+}
+window.__switchProfile = switchProfile;
+// Profil, das laut Uhrzeit dran ist (das mit der spaetesten Startzeit, die schon erreicht ist)
+function profileForTime(d = new Date()) {
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const list = settings.profiles.filter((p) => /^\d\d:\d\d$/.test(p.from || '')).sort((a, b) => a.from.localeCompare(b.from));
+  if (!list.length) return null;
+  return [...list].reverse().find((p) => p.from <= hm) || list[list.length - 1];
+}
+let lastAuto = null;
+function checkAutoProfile(force) {
+  const p = profileForTime();
+  if (!p) return;
+  if (p.id !== lastAuto || force) {
+    lastAuto = p.id;
+    if (settings.profileAuto) switchProfile(p.id, force);
+  }
+}
+
 function renderGrid() {
   gridCleanups.forEach((c) => c());
   gridCleanups = [];
@@ -261,10 +302,12 @@ function renderRight() {
       <div style="color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.artist)}</div>
       <div class="controls" style="justify-content:flex-start;margin-top:10px">
         <button data-a="prev">${icon('prev')}</button><button data-a="toggle" class="main-btn" style="width:36px;height:36px">${icon(m.playing ? 'pause' : 'play')}</button><button data-a="next">${icon('next')}</button></div></div>` : ''}
-    <div class="panel"><h4>${icon('chat')} Discord <span style="margin-left:auto;font-weight:500;font-size:12px;color:${dc.running ? 'var(--good)' : 'var(--muted)'}">${dc.running ? 'läuft' : 'aus'}</span></h4>
+    ${state.focus && settings.focus.hidePanel ? `<div class="panel focus-panel"><h4>${icon('focus')} Fokus-Modus</h4><div class="empty">Discord und andere Benachrichtigungen sind pausiert, bis die Fokus-Runde vorbei ist.</div><button class="btn small" data-endfocus>Fokus beenden</button></div>` : `<div class="panel"><h4>${icon('chat')} Discord <span style="margin-left:auto;font-weight:500;font-size:12px;color:${dc.running ? 'var(--good)' : 'var(--muted)'}">${dc.running ? 'läuft' : 'aus'}</span></h4>
       ${online.length ? online.map((u, i) => `<div class="member"><span class="n">${i + 1}</span><div class="avatar">${u.avatar_url ? `<img src="${esc(u.avatar_url)}" alt="">` : esc((u.username || '?')[0])}<span class="dot ${u.status === 'online' ? 'on' : u.status === 'idle' ? 'idle' : 'dnd'}"></span></div><span>${esc(u.username)}</span></div>`).join('')
         : `<div class="empty">${dc.server ? 'Niemand online' : 'Server in den Einstellungen verbinden, um Online-Freunde zu sehen.'}</div>`}
-    </div>`;
+    </div>`}`;
+  const ef = $('#rightbar').querySelector('[data-endfocus]');
+  if (ef) ef.onclick = () => setFocus(false);
   $('#rightbar').querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => mediaControl(b.dataset.a)));
 }
 
@@ -275,31 +318,98 @@ function renderSideStatus() {
 }
 
 function renderUser() {
-  $('#userName').textContent = settings.name || 'Ich';
+  $('#userName').textContent = settings.name || 'Name eingeben';
   $('#avatar').textContent = (settings.name || 'I').slice(0, 1).toUpperCase();
   $('#brandName').textContent = settings.brand || 'Homescreen';
 }
 
-// ---------------------------------------------------------------- Suche (Strg + K)
-let results = [], selIdx = 0;
+// ---------------------------------------------------------------- Suche & Sprachsteuerung (Strg + K)
+let results = [], selIdx = 0, fileHits = [], fileQ = '', fileTimer;
+const looksLikeUrl = (q) => /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i.test(q) && !/\s/.test(q);
+const openTarget = (target, label) => invoke('launch', { target, args: '' }).then(() => toast(`${label} wird geöffnet …`)).catch(() => toast(`${label} konnte nicht geöffnet werden`, true));
 function renderSearch() {
-  const q = $('#search').value.trim().toLowerCase();
+  const raw = $('#search').value.trim();
+  const q = raw.toLowerCase();
   const box = $('#searchResults');
   if (!q) { box.hidden = true; return; }
+  const apps = (window.__apps || []).filter((a) => a.name.toLowerCase().includes(q) && !settings.games.find((g) => g.name.toLowerCase() === a.name.toLowerCase()))
+    .sort((a, b) => !a.name.toLowerCase().startsWith(q) - !b.name.toLowerCase().startsWith(q)).slice(0, 6);
   results = [
-    ...settings.games.filter((g) => g.name.toLowerCase().includes(q)).map((g) => ({ label: g.name, hint: 'Spiel starten', ico: 'gamepad', run: () => invoke('launch', { target: g.target, args: g.args || '' }).then(() => { toast(g.name + ' wird gestartet …'); if (isApp) setTimeout(() => invoke('hide_window'), 800); }).catch(() => toast('Start fehlgeschlagen', true)) })),
+    ...(looksLikeUrl(raw) ? [{ label: raw.replace(/^https?:\/\//, ''), hint: 'Webseite öffnen', ico: 'globe', run: () => openTarget(/^https?:/i.test(raw) ? raw : 'https://' + raw, 'Webseite') }] : []),
+    ...settings.games.filter((g) => g.name.toLowerCase().includes(q)).slice(0, 6).map((g) => ({ label: g.name, hint: 'Spiel starten', ico: 'gamepad', run: () => invoke('launch', { target: g.target, args: g.args || '' }).then(() => { toast(g.name + ' wird gestartet …'); if (isApp) setTimeout(() => invoke('hide_window'), 800); }).catch(() => toast('Start fehlgeschlagen', true)) })),
+    ...apps.map((a) => ({ label: a.name, hint: 'Programm', ico: 'app', run: () => openTarget(a.path, a.name) })),
+    ...settings.profiles.filter((p) => p.name.toLowerCase().includes(q)).map((p) => ({ label: p.name, hint: 'Profil wechseln', ico: p.icon, run: () => { showPage('home'); switchProfile(p.id); } })),
     ...Object.entries(PAGES).filter(([, p]) => p.name.toLowerCase().includes(q)).map(([k, p]) => ({ label: p.name, hint: 'Seite', ico: p.icon, run: () => showPage(k) })),
     ...(['einstellungen', 'settings', 'farbe', 'design', 'schnee'].some((w) => w.startsWith(q) || q.startsWith(w)) ? [{ label: 'Einstellungen', hint: 'öffnen', ico: 'settings', run: () => openSettingsModal('general') }] : []),
-    { label: `„${$('#search').value.trim()}“ im Web suchen`, hint: 'Google', ico: 'search', run: () => invoke('launch', { target: 'https://www.google.com/search?q=' + encodeURIComponent($('#search').value.trim()), args: '' }) },
+    ...(fileQ === q ? fileHits.map((f) => ({ label: f.name, hint: f.dir ? 'Ordner' : 'Datei', ico: f.dir ? 'folder' : 'file', run: () => openTarget(f.path, f.name) })) : []),
+    { label: `„${raw}“ im Web suchen`, hint: 'Google', ico: 'search', run: () => invoke('launch', { target: 'https://www.google.com/search?q=' + encodeURIComponent(raw), args: '' }) },
   ];
   selIdx = Math.min(selIdx, results.length - 1);
   box.hidden = false;
-  box.innerHTML = results.map((r, i) => `<button class="${i === selIdx ? 'sel' : ''}" data-r="${i}">${icon(r.ico)} ${esc(r.label)}<small>${r.hint}</small></button>`).join('');
+  box.innerHTML = results.map((r, i) => `<button class="${i === selIdx ? 'sel' : ''}" data-r="${i}">${icon(r.ico)} ${esc(r.label)}<small>${r.hint}</small></button>`).join('')
+    + (fileQ !== q && q.length >= 2 ? '<div class="sr-note">Dateien werden gesucht …</div>' : '');
   box.querySelectorAll('[data-r]').forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); runResult(+b.dataset.r); }));
+  // Dateien (Desktop, Dokumente, Downloads, Bilder …) etwas verzoegert suchen
+  if (fileQ !== q && q.length >= 2) {
+    clearTimeout(fileTimer);
+    fileTimer = setTimeout(async () => {
+      const hits = (await invoke('search_files', { query: q }).catch(() => [])) || [];
+      if ($('#search').value.trim().toLowerCase() === q) { fileHits = hits; fileQ = q; renderSearch(); }
+    }, 250);
+  }
 }
 function runResult(i) {
   results[i]?.run();
   $('#search').value = ''; $('#search').blur(); renderSearch();
+}
+
+// Sprachbefehl: "Öffne Spotify", "Starte League", "Suche nach Wetter morgen", "Profil Arbeit"
+let listening = false;
+async function voice() {
+  if (listening) return;
+  if (!isApp) return toast('Sprachsteuerung geht nur im Programm');
+  const btn = $('#micBtn');
+  listening = true; btn.classList.add('rec'); toast('Ich höre zu … sag z. B. „Öffne Spotify“');
+  try {
+    let text = (await invoke('voice_listen')).trim().replace(/[.!?]$/, '');
+    if (!text) { toast('Nichts verstanden, bitte nochmal'); return; }
+    const m = text.match(/^(?:öffne|starte|start|open|zeige|zeig)\s+(.+)$/i);
+    const web = text.match(/^(?:suche nach|suche|google|such nach)\s+(.+)$/i);
+    const prof = text.match(/^(?:profil|modus)\s+(.+)$/i);
+    if (web) { invoke('launch', { target: 'https://www.google.com/search?q=' + encodeURIComponent(web[1]), args: '' }); toast('Suche: ' + web[1]); return; }
+    if (prof) {
+      const p = settings.profiles.find((x) => x.name.toLowerCase() === prof[1].toLowerCase());
+      if (p) { showPage('home'); switchProfile(p.id); return; }
+    }
+    const s = $('#search');
+    s.value = m ? m[1] : text; selIdx = 0; s.focus(); renderSearch();
+    if (m && results.length > 1 && results[0].hint !== 'Google') { toast('„' + text + '“'); runResult(0); }
+  } catch (e) {
+    const err = String(e);
+    toast(err.includes('PRIVACY') ? 'Bitte in Windows „Online-Spracherkennung“ einschalten (Einstellungen → Datenschutz → Spracherkennung).'
+      : err.includes('MIC') ? 'Kein Mikrofon-Zugriff. Windows-Einstellungen → Datenschutz → Mikrofon → „Desktop-Apps Zugriff erlauben“.'
+      : err.includes('LANG') ? 'Für deine Windows-Sprache ist keine Spracherkennung installiert.' : 'Spracherkennung fehlgeschlagen: ' + err, true);
+    if (err.includes('PRIVACY')) invoke('launch', { target: 'ms-settings:privacy-speech', args: '' });
+  } finally { listening = false; btn.classList.remove('rec'); }
+}
+
+// Name aendern (Klick auf den Namen unten links) und Begruessung beim ersten Start
+function editName() {
+  const el = document.createElement('div');
+  el.className = 'alarm-pop';
+  el.innerHTML = `<form class="alarm-box welcome">${icon('sparkles')}<h2>${settings.name ? 'Name ändern' : 'Willkommen!'}</h2>
+    <p>${settings.name ? 'So wirst du oben begrüßt.' : 'Wie heißt du? So wirst du oben begrüßt. Du kannst den Namen jederzeit mit einem Klick auf deinen Namen unten links ändern.'}</p>
+    <input class="input" maxlength="24" placeholder="Dein Name" value="${esc(settings.name)}" autofocus>
+    <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><button class="btn primary" type="submit">${icon('check')} Speichern</button><button class="btn" type="button" data-skip>${settings.name ? 'Abbrechen' : 'Später'}</button></div></form>`;
+  const done = () => { el.remove(); localStorage.setItem('homescreen.welcomed', '1'); };
+  el.querySelector('form').onsubmit = (e) => {
+    e.preventDefault();
+    settings.name = el.querySelector('input').value.trim();
+    saveSettings('name'); renderUser(); renderHero(); done();
+  };
+  el.querySelector('[data-skip]').onclick = done;
+  document.body.appendChild(el);
+  setTimeout(() => el.querySelector('input').focus(), 50);
 }
 
 // ---------------------------------------------------------------- Spiele per Datei-Drop hinzufuegen
@@ -326,6 +436,8 @@ function init() {
   applyBackground();
   renderUser();
   renderNav();
+  renderProfiles();
+  checkAutoProfile(true);
   initSettings(onChange);
   applyEffect();
   renderGrid();
@@ -334,6 +446,14 @@ function init() {
   setEditing(false);
 
   $('#searchIco').innerHTML = icon('search');
+  $('#micBtn').innerHTML = icon('mic');
+  $('#micBtn').onclick = voice;
+  $('#userName').onclick = editName;
+  $('#avatar').onclick = editName;
+  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(editName, 600);
+  if (isApp) getApps().then((a) => (window.__apps = a));
+  window.addEventListener('show-page', (e) => showPage(e.detail));
+  on('focus', renderRight);
   $('#hideBtn').innerHTML = icon('minus');
   $('#hideBtn').title = `Ausblenden (${prettyKey(settings.shortcut)})`;
   $('#hideBtn').onclick = () => (isApp ? invoke('hide_window') : toast('Nur im Programm verfügbar'));
@@ -378,6 +498,7 @@ function init() {
   };
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); search.focus(); }
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); voice(); }
   });
 
   on('stats', renderRing);
@@ -397,6 +518,7 @@ function init() {
     emit('tick');
     const k = dayKey(new Date());
     if (k !== lastDay) { lastDay = k; emit('newday'); renderRight(); applyEffect(); }
+    if (new Date().getSeconds() === 0) checkAutoProfile();
   }, 1000);
 
   if (isApp) {
@@ -409,6 +531,7 @@ function init() {
     onFileDrop(addDroppedFiles);
   }
   startPolling();
+  startPolling2();
   if (isApp && settings.autoUpdate) setTimeout(() => checkForUpdate(false), 8000);
 }
 
@@ -440,6 +563,7 @@ function onChange(key) {
   if (['accent', 'background', 'glass', 'scale', 'rightbar'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
   if (['effect', 'effectAmount', 'snowCaps'].includes(key)) { applyEffect(); renderHero(); }
   if (key === 'layout') renderGrid();
+  if (key === 'profiles') { if (!settings.profiles.find((p) => p.id === settings.activeProfile)) { settings.activeProfile = settings.profiles[0].id; settings.layout = settings.profiles[0].layout; saveSettings('layout'); } renderProfiles(); renderGrid(); lastAuto = null; checkAutoProfile(true); }
   if (key === 'name' || key === 'brand') { renderUser(); renderHero(); }
   if (key === 'showSeconds') renderHero();
   if (key === 'bg') applyBackground();

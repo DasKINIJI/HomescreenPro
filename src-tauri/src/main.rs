@@ -6,6 +6,7 @@
 
 mod extras;
 mod media;
+mod more;
 mod sys;
 
 use std::sync::Mutex;
@@ -81,7 +82,7 @@ async fn fetch_text(
         }
         let mut req = ureq::get(&url).header(
             "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Homescreen/1.1",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Homescreen/1.2",
         );
         for (k, v) in headers.unwrap_or_default() {
             req = req.header(k.as_str(), v.as_str());
@@ -203,6 +204,122 @@ async fn lcu_get(path: String, install_dir: Option<String>) -> Result<String, St
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Wie lcu_get, aber fuer den Riot-Client (z. B. um die eigene Riot-ID fuer Valorant zu lesen).
+#[tauri::command]
+async fn riot_client_get(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let base = std::env::var("LOCALAPPDATA").map_err(|_| "CLIENT_CLOSED".to_string())?;
+        let lock = std::fs::read_to_string(
+            std::path::Path::new(&base).join("Riot Games\\Riot Client\\Config\\lockfile"),
+        )
+        .map_err(|_| "CLIENT_CLOSED".to_string())?;
+        let parts: Vec<&str> = lock.trim().split(':').collect();
+        if parts.len() < 5 {
+            return Err("CLIENT_CLOSED".into());
+        }
+        let auth = base64::engine::general_purpose::STANDARD.encode(format!("riot:{}", parts[3]));
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(ureq::tls::TlsConfig::builder().disable_verification(true).build())
+            .timeout_global(Some(std::time::Duration::from_secs(6)))
+            .build()
+            .into();
+        let mut resp = agent
+            .get(&format!("https://127.0.0.1:{}{path}", parts[2]))
+            .header("Authorization", format!("Basic {auth}"))
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(code) => format!("HTTP {code}"),
+                _ => "CLIENT_CLOSED".into(),
+            })?;
+        resp.body_mut().read_to_string().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn steam_library(dir: Option<String>) -> Result<Vec<more::SteamGame>, String> {
+    tauri::async_runtime::spawn_blocking(move || more::steam_library(dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Neueste Screenshots und Clips. Die Ordner werden fuer die Anzeige im Fenster freigegeben.
+#[tauri::command]
+async fn list_media(
+    app: AppHandle,
+    extra: Vec<String>,
+    steam_dir: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<more::MediaFile>, String> {
+    let pictures = app.path().picture_dir().ok();
+    let videos = app.path().video_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dirs = more::media_dirs(pictures, videos, steam_dir, &extra);
+        let scope = app.asset_protocol_scope();
+        for (d, _) in &dirs {
+            let _ = scope.allow_directory(d, true);
+        }
+        more::list_media(&dirs, limit.unwrap_or(80))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn start_apps() -> Vec<more::Entry> {
+    tauri::async_runtime::spawn_blocking(more::start_apps).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn search_files(app: AppHandle, query: String) -> Vec<more::Entry> {
+    let p = app.path();
+    let roots: Vec<std::path::PathBuf> = [p.desktop_dir(), p.document_dir(), p.download_dir(), p.picture_dir(), p.audio_dir(), p.video_dir()]
+        .into_iter()
+        .filter_map(|r| r.ok())
+        .collect();
+    tauri::async_runtime::spawn_blocking(move || more::search_files(&query, roots))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn idle_seconds() -> u64 {
+    more::idle_seconds()
+}
+
+#[tauri::command]
+async fn focus_mode(on: bool, minutes: Option<u32>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || more::focus(on, minutes.unwrap_or(25)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mute_apps(names: Vec<String>, mute: bool) -> u32 {
+    tauri::async_runtime::spawn_blocking(move || more::mute_apps(&names, mute))
+        .await
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+async fn voice_listen() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(more::listen)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Zeigt eine Datei im Explorer an (markiert).
+#[tauri::command]
+fn reveal_file(path: String) -> Result<(), String> {
+    std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{path}"))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -490,7 +607,17 @@ fn main() {
             check_update,
             install_update,
             hide_window,
-            quit_app
+            quit_app,
+            riot_client_get,
+            steam_library,
+            list_media,
+            start_apps,
+            search_files,
+            idle_seconds,
+            focus_mode,
+            mute_apps,
+            voice_listen,
+            reveal_file
         ])
         .run(tauri::generate_context!())
         .expect("Homescreen konnte nicht gestartet werden");

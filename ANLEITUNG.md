@@ -59,9 +59,33 @@ Google-Kalender einblenden: Einstellungen → Kalender (dort steht, wo du die IC
 
 **Notizen**: einfach lostippen, es wird automatisch gespeichert. Die erste Zeile ist der Titel.
 
+## 4b. Neu in Version 1.2
+
+**Dein Name**: Beim ersten Start fragt der Homescreen nach deinem Namen. Ändern kannst du ihn jederzeit mit einem Klick auf den Namen unten links (oder Einstellungen → Allgemein). So kann jeder Freund seinen eigenen Namen eintragen.
+
+**Profile (Gaming, Arbeit, Chill)**: Oben über den Widgets wechselst du per Klick. Jedes Profil hat eigene Widgets (Profil wählen → „Layout“). Unter Einstellungen → Profile kannst du Profile umbenennen, neue anlegen und den automatischen Wechsel nach Uhrzeit einschalten.
+
+**Steam-Bibliothek**: Deine installierten Steam-Spiele erscheinen automatisch als Kacheln mit Bild, und ihre Spielzeit wird gezählt. Einstellungen → Spiele → „Steam-Bibliothek einlesen“.
+
+**League News & Patches**: zeigt den neuesten Patch und die News von leagueoflegends.com. Klick öffnet den Artikel.
+
+**Valorant**: Einstellungen → Valorant → Riot-ID oder tracker.gg-Link einfügen (auch von Freunden, mehrere möglich). Für Rang und Spiele brauchst du einmalig einen kostenlosen HenrikDev-Schlüssel, die Anleitung steht dort. Der Knopf „tracker.gg“ öffnet das Profil im Browser.
+
+**Screenshots**: zeigt deine neuesten Screenshots und Clips (Win + Druck, Xbox Game Bar, NVIDIA, Steam F12). Eigene Ordner unter Einstellungen → Screenshots.
+
+**Gewohnheiten**: Wasser, Sport, Lernen mit + und − zählen. Die Flamme zeigt, wie viele Tage in Folge du es geschafft hast. Mit dem Stift eigene Gewohnheiten anlegen.
+
+**Suche und Sprache**: In die Suche oben links tippen: Spiele, Programme, Dateien und Webseiten (z. B. youtube.com). Mikrofon-Knopf oder Strg + Umschalt + M und z. B. „Öffne Spotify“, „Suche nach Pizza“ oder „Profil Arbeit“ sagen. Dafür in Windows „Online-Spracherkennung“ einschalten (Einstellungen → Datenschutz → Spracherkennung).
+
+**Fokus-Modus**: Startet automatisch mit jeder Pomodoro-Fokusrunde und schaltet Windows „Nicht stören“ ein, dann kommen keine Discord-Benachrichtigungen. Einstellungen → Fokus-Modus.
+
+**Statistik**: Seite „Statistik“ links: Spielzeit, aktive Zeit am PC, erledigte To-dos und Gewohnheiten der Woche, mit Vergleich zur Vorwoche.
+
+**Design teilen**: Einstellungen → Sichern & Teilen → „Design-Code kopieren“ und an Freunde schicken. Die fügen ihn dort ein und klicken „Übernehmen“. Name, Notizen, Spiele und Accounts werden dabei nicht geteilt.
+
 ## 5. Sicherung
 
-Einstellungen → Sicherung → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei.
+Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei.
 
 ## 6. Deinstallieren
 

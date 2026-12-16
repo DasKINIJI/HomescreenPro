@@ -313,13 +313,16 @@ export const WIDGET_IMPL = {
       head.querySelector('.actions').innerHTML = `<button class="icon-btn" title="Spiele verwalten">${icon('edit')}</button>`;
       head.querySelector('.actions button').onclick = () => openSettings('games');
       const draw = () => {
-        body.innerHTML = `<div class="games">${settings.games.map((g) => `
+        const LIMIT = opts?.full ? Infinity : 12;
+        const list = settings.games.length > LIMIT ? settings.games.slice(0, LIMIT - 1) : settings.games;
+        body.innerHTML = `<div class="games">${list.map((g) => `
           <button class="game" data-g="${g.id}" style="--gc:${esc(g.color || '#444')}" title="${esc(g.name)} starten">
             ${g.image ? `<img class="bg" src="${esc(g.image)}" alt="" onerror="this.remove()">` : ''}
-            <span class="gi">${esc(g.icon || g.name.slice(0, 1))}</span>
+            ${g.image && !g.icon ? '' : `<span class="gi">${esc(g.icon || g.name.slice(0, 1))}</span>`}
             ${state.running[g.id] ? '<span class="run">läuft</span>' : ''}
             <span class="gn">${esc(g.name)}</span>
           </button>`).join('')}
+          ${list.length < settings.games.length ? `<button class="game add" data-more>${icon('gamepad')} Alle ${settings.games.length} Spiele</button>` : ''}
           <button class="game add" data-add>${icon('plus')} Spiel hinzufügen</button></div>
           <div class="drop-hint">Tipp: Ziehe eine Verknüpfung (vom Desktop) einfach hier auf das Fenster.</div>`;
         body.querySelectorAll('[data-g]').forEach((b) => (b.onclick = async () => {
@@ -334,6 +337,8 @@ export const WIDGET_IMPL = {
           }
         }));
         body.querySelector('[data-add]').onclick = () => openSettings('games');
+        const more = body.querySelector('[data-more]');
+        if (more) more.onclick = () => window.dispatchEvent(new CustomEvent('show-page', { detail: 'games' }));
       };
       draw();
       const off = on('games', draw);

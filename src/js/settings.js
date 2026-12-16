@@ -1,7 +1,8 @@
 // Einstellungsfenster
 import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
-import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings } from './store.js';
+import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings, PROFILE_ICONS, exportDesign, parseDesign, applyDesign } from './store.js';
+import { VAL_REGIONS, parseTrackerUrl, riotIdFromClient, loadValorant, syncSteam, trackerUrl } from './data2.js';
 import { EFFECTS } from './effects.js';
 import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS, parseProfileUrl } from './data.js';
 import { saveBgFile, applyBackground } from './background.js';
@@ -35,6 +36,7 @@ const PRESETS = [
 const TABS = {
   general: { name: 'Allgemein', icon: 'settings' },
   widgets: { name: 'Widgets', icon: 'grid' },
+  profiles: { name: 'Profile', icon: 'layout' },
   design: { name: 'Farben & Design', icon: 'palette' },
   effects: { name: 'Jahreszeiten-Effekte', icon: 'snow' },
   weather: { name: 'Wetter', icon: 'cloud' },
@@ -42,9 +44,12 @@ const TABS = {
   calendar: { name: 'Kalender', icon: 'calendar' },
   discord: { name: 'Discord & Spotify', icon: 'chat' },
   league: { name: 'League of Legends', icon: 'trophy' },
+  valorant: { name: 'Valorant', icon: 'target' },
+  focus: { name: 'Fokus-Modus', icon: 'focus' },
+  gallery: { name: 'Screenshots', icon: 'image' },
   streams: { name: 'Live-Streams', icon: 'tv' },
   updates: { name: 'Updates', icon: 'refresh' },
-  backup: { name: 'Sicherung', icon: 'download' },
+  backup: { name: 'Sichern & Teilen', icon: 'share' },
 };
 
 let modal, content, current = 'general';
@@ -83,7 +88,7 @@ function show(tab) {
   switch (tab) {
     case 'general':
       html = head('Allgemein', 'Name, Start mit Windows und Tastenkürzel.')
-        + row('Dein Name', 'Für die Begrüßung oben.', `<input class="input" data-text="name" value="${esc(settings.name)}">`)
+        + row('Dein Name', 'Für die Begrüßung oben. Jeder, der den Homescreen nutzt, trägt hier seinen eigenen Namen ein. Geht auch per Klick auf den Namen unten links.', `<input class="input" data-text="name" value="${esc(settings.name)}">`)
         + row('Titel in der Seitenleiste', '', `<input class="input" data-text="brand" value="${esc(settings.brand)}">`)
         + row('Mit Windows starten', 'Öffnet den Homescreen automatisch nach dem Hochfahren.', `<label class="switch"><input type="checkbox" id="autostart"><span></span></label>`)
         + row('Tastenkürzel zum Ein-/Ausblenden', 'Klicke auf das Feld und drücke die gewünschte Tastenkombination (z. B. Strg + Alt + H).',
@@ -95,7 +100,7 @@ function show(tab) {
         + row('Programm beenden', 'Schließt den Homescreen komplett (das Fenster-X versteckt ihn nur).', `<button class="btn danger" id="quit">${icon('power')} Beenden</button>`);
       break;
     case 'widgets':
-      html = head('Widgets', 'An- und ausschalten, Größe wählen und Reihenfolge ändern. Tipp: Auf der Übersicht oben auf „Layout“ klicken und Karten mit der Maus verschieben.')
+      html = head('Widgets', `An- und ausschalten, Größe wählen und Reihenfolge ändern. Das gilt für das Profil <b>${esc(settings.profiles.find((p) => p.id === settings.activeProfile)?.name || '')}</b>. Tipp: Auf der Übersicht oben auf „Layout“ klicken und Karten mit der Maus verschieben.`)
         + `<div class="w-list">${settings.layout.map((w, i) => `
           <div class="w-item ${w.on ? '' : 'off'}">
             <span class="nm">${icon(WIDGETS[w.id]?.icon || 'grid')} ${WIDGETS[w.id]?.name || w.id}</span>
@@ -104,6 +109,55 @@ function show(tab) {
             <button class="icon-btn" data-down="${i}" title="Nach unten">${icon('chevD')}</button>
             <label class="switch"><input type="checkbox" data-on="${i}" ${w.on ? 'checked' : ''}><span></span></label>
           </div>`).join('')}</div>`;
+      break;
+    case 'profiles':
+      html = head('Profile', 'Jedes Profil hat eigene Widgets, z. B. „Gaming“ mit Spielen und League, „Arbeit“ mit Kalender und To-dos. Oben über den Widgets wechselst du per Klick.')
+        + row('Automatisch nach Uhrzeit wechseln', 'Jedes Profil startet zu seiner Uhrzeit (z. B. Arbeit ab 08:00, Gaming ab 17:00). Per Klick kannst du trotzdem jederzeit wechseln.', sw('profileAuto', settings.profileAuto))
+        + `<div class="section-label">Deine Profile</div>
+          ${settings.profiles.map((p, i) => `<div class="add-row prof-row" style="margin-bottom:6px">
+            <select data-pi="${i}" data-pf="icon" title="Symbol">${PROFILE_ICONS.map((ic) => `<option value="${ic}" ${p.icon === ic ? 'selected' : ''}>${{ gamepad: '🎮', todo: '✅', moonz: '🌙', music: '🎵', trophy: '🏆', note: '📝', sun: '☀️', star: '⭐', flame: '🔥', zap: '⚡' }[ic]}</option>`).join('')}</select>
+            <input class="grow" data-pi="${i}" data-pf="name" value="${esc(p.name)}" maxlength="20">
+            <span style="color:var(--muted);font-size:12px">ab</span><input type="time" data-pi="${i}" data-pf="from" value="${esc(p.from || '')}" title="Startzeit (leer = nie automatisch)">
+            <button class="btn small" data-pcopy="${i}" title="Widgets dieses Profils als Vorlage für ein neues nehmen">${icon('copy')}</button>
+            <button class="icon-btn" data-pdel="${i}" title="Löschen" ${settings.profiles.length < 2 ? 'disabled' : ''}>${icon('trash')}</button></div>`).join('')}
+          <div class="add-row"><input class="grow" id="profNew" placeholder="Neues Profil, z. B. Lernen" maxlength="20"><button class="btn small primary" id="profAdd">${icon('plus')} Hinzufügen</button></div>
+          <div class="help">Welche Widgets ein Profil zeigt, stellst du ein, indem du das Profil oben auswählst und dann auf „Layout“ klickst (oder hier unter „Widgets“).</div>`;
+      break;
+    case 'valorant':
+      html = head('Valorant', 'Rang, RR und letzte Spiele. Du kannst deinen eigenen und beliebige andere Accounts (z. B. von Freunden) verknüpfen.')
+        + `<div class="section-label">Accounts</div>
+          ${settings.valorant.accounts.map((a, i) => `<div class="add-row" style="margin-bottom:6px">
+            <input class="grow" data-vi="${i}" data-vf="riotId" value="${esc(a.riotId)}">
+            <select data-vi="${i}" data-vf="region">${Object.entries(VAL_REGIONS).map(([k, v]) => `<option value="${k}" ${a.region === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+            <button class="btn small ${i === settings.valorant.active ? 'primary' : ''}" data-vact="${i}">${i === settings.valorant.active ? 'Angezeigt' : 'Anzeigen'}</button>
+            <button class="icon-btn" data-vtr="${i}" title="Auf tracker.gg öffnen">${icon('external')}</button>
+            <button class="icon-btn" data-vdel="${i}">${icon('trash')}</button></div>`).join('') || '<div class="empty" style="padding:6px 0">Noch kein Account verknüpft.</div>'}
+          <div class="add-row" style="margin-top:8px"><input class="grow" id="valNew" placeholder="Riot-ID (Name#TAG) oder tracker.gg-Link"><select id="valReg">${Object.entries(VAL_REGIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><button class="btn small primary" id="valAdd">${icon('plus')} Hinzufügen</button></div>
+          <div class="add-row" style="margin-top:6px"><button class="btn small" id="valClient">${icon('download')} Meinen Account aus dem Riot-Client übernehmen</button></div>`
+        + row('HenrikDev-API-Schlüssel', 'Kostenlos, einmalig nötig. Beginnt mit HDEV-', `<input class="input" id="valKey" value="${esc(settings.valorant.apiKey)}" placeholder="HDEV-…" type="password">`)
+        + `<div class="help"><b>Warum nicht direkt tracker.gg?</b> tracker.gg sperrt Programme mit einer Bot-Sperre und hat keine offene Schnittstelle. Deshalb öffnet der Knopf „tracker.gg“ dein Profil dort im Browser, und die Daten im Widget kommen von der HenrikDev-API. Das ist eine bekannte, kostenlose Valorant-Schnittstelle, die Riots offizielle Daten weitergibt.</div>
+          <div class="help"><b>So bekommst du den kostenlosen Schlüssel (2 Minuten):</b><br>
+            1. Öffne <code>api.henrikdev.xyz/dashboard</code> und melde dich mit Discord an.<br>
+            2. Links auf <b>„API Keys“</b> → <b>„Generate New Key“</b>, Typ <b>„Basic“</b> wählen, kurz beschreiben (z. B. „Homescreen“) und absenden.<br>
+            3. Den Schlüssel (beginnt mit <code>HDEV-</code>) kopieren und oben einfügen.<br>
+            Der Basic-Schlüssel ist kostenlos und läuft nicht ab. Das ist sicher: Es werden nur öffentliche Spieldaten gelesen, Valorant und Vanguard werden nicht berührt.</div>`;
+      break;
+    case 'focus':
+      html = head('Fokus-Modus', 'Während einer Pomodoro-Fokusrunde (Widget „Timer & Wecker“) wirst du nicht gestört.')
+        + row('Fokus-Modus mit Pomodoro', 'Startet automatisch mit jeder Fokus-Runde und endet in der Pause.', `<label class="switch"><input type="checkbox" data-fk="withPomodoro" ${settings.focus.withPomodoro ? 'checked' : ''}><span></span></label>`)
+        + row('Windows „Nicht stören“ einschalten', 'Blendet alle Benachrichtigungen aus, auch die von Discord. Braucht Windows 11.', `<label class="switch"><input type="checkbox" data-fk="dnd" ${settings.focus.dnd ? 'checked' : ''}><span></span></label>`)
+        + row('Discord-Töne stummschalten', 'Schaltet Discord im Windows-Lautstärkemixer stumm. Achtung: Dann hörst du auch keinen Sprachchat.', `<label class="switch"><input type="checkbox" data-fk="muteDiscord" ${settings.focus.muteDiscord ? 'checked' : ''}><span></span></label>`)
+        + row('Discord-Leiste rechts ausblenden', 'Zeigt stattdessen „Fokus-Modus aktiv“.', `<label class="switch"><input type="checkbox" data-fk="hidePanel" ${settings.focus.hidePanel ? 'checked' : ''}><span></span></label>`)
+        + `<div class="help">Discord selbst wird dabei nicht verändert. Der Homescreen schaltet nur Windows-Funktionen um (Nicht stören und den Lautstärkemixer). Nach der Fokus-Runde ist alles wieder wie vorher.</div>`;
+      break;
+    case 'gallery':
+      html = head('Screenshots', 'Das Widget zeigt deine neuesten Screenshots und Clips.')
+        + `<div class="help" style="margin-top:0"><b>Wird automatisch durchsucht:</b><br>
+            Bilder\\Screenshots (Win + Druck) · Videos\\Captures (Xbox Game Bar, Win + Alt + Druck) · Videos (z. B. NVIDIA-Aufnahmen) · Steam-Screenshots (F12)</div>
+          <div class="section-label">Eigene Ordner</div>
+          ${settings.gallery.dirs.map((d, i) => `<div class="add-row" style="margin-bottom:6px"><input class="grow" data-gd="${i}" value="${esc(d)}"><button class="icon-btn" data-gddel="${i}">${icon('trash')}</button></div>`).join('')}
+          <div class="add-row"><input class="grow" id="gdNew" placeholder="z. B. D:\\Aufnahmen\\Medal"><button class="btn small primary" id="gdAdd">${icon('plus')} Hinzufügen</button></div>
+          <div class="help">Tipp: Ordner im Explorer öffnen, oben in die Adresszeile klicken, Pfad kopieren und hier einfügen.</div>`;
       break;
     case 'design':
       html = head('Farben & Design', 'Akzentfarbe, Hintergrund und Größe.')
@@ -153,6 +207,11 @@ function show(tab) {
             <button class="btn small" id="addPreset">${icon('plus')} Vorlage hinzufügen</button>
             <button class="btn small" id="addEmpty">${icon('plus')} Leeres Spiel</button>
           </div>
+          <div class="section-label">Steam-Bibliothek</div>`
+        + row('Steam-Spiele automatisch hinzufügen', 'Alle installierten Steam-Spiele erscheinen als Kacheln (mit Bild) und ihre Spielzeit wird gezählt.', `<label class="switch"><input type="checkbox" id="steamAuto" ${settings.steam.auto ? 'checked' : ''}><span></span></label>`)
+        + row('Jetzt einlesen', '', `<button class="btn" id="steamNow">${icon('refresh')} Steam-Bibliothek einlesen</button>`)
+        + row('Steam-Ordner (optional)', 'Nur nötig, wenn Steam nicht gefunden wird.', `<input class="input" id="steamDir" value="${esc(settings.steam.dir)}" placeholder="z. B. D:\\Steam">`)
+        + `${settings.steam.hidden.length ? row('Ausgeblendete Steam-Spiele', `${settings.steam.hidden.length} Spiel(e) werden nicht automatisch hinzugefügt.`, `<button class="btn small" id="steamUnhide">Wieder anzeigen</button>`) : ''}
           <div class="help"><b>So findest du den Pfad eines Spiels:</b><br>
             1. Rechtsklick auf die Verknüpfung des Spiels (Desktop oder Startmenü → „Dateispeicherort öffnen“) → <b>Eigenschaften</b>.<br>
             2. Alles im Feld <b>Ziel</b> kopieren. Der Teil in Anführungszeichen ist der Pfad, alles dahinter sind die Startoptionen.<br>
@@ -215,7 +274,12 @@ function show(tab) {
         + `<div class="help">Updates kommen aus <code>github.com/Halgoo/homescreenpro</code> und sind digital signiert. Nur echte Updates von dort werden installiert. Deine Einstellungen, Notizen und Termine bleiben erhalten.</div>`;
       break;
     case 'backup':
-      html = head('Sicherung', 'Alle Einstellungen, Notizen und Termine als Datei sichern oder wiederherstellen.')
+      html = head('Sichern & Teilen', 'Dein Design mit Freunden teilen oder alles als Datei sichern.')
+        + `<div class="section-label">Design teilen</div>`
+        + row('Design-Code kopieren', 'Farben, Effekte, Profile und Widget-Anordnung als Code. Ohne Name, Notizen, Accounts oder Spiele. Schick ihn einfach per Discord.', `<div style="display:flex;gap:6px"><button class="btn" id="dsCopy">${icon('copy')} Kopieren</button><button class="btn" id="dsFile">${icon('download')} Als Datei</button></div>`)
+        + `<div class="add-row" style="margin-top:4px"><input class="grow" id="dsCode" placeholder="Design-Code von einem Freund einfügen (beginnt mit HSD1.)"><label class="btn small">${icon('upload')} Datei<input type="file" id="dsImp" accept=".txt,.hsdesign" hidden></label><button class="btn small primary" id="dsApply">${icon('check')} Übernehmen</button></div>
+          <div class="help">Beim Übernehmen werden nur Aussehen und Widget-Anordnung ersetzt. Deine Notizen, Termine, Spiele und Accounts bleiben.</div>
+          <div class="section-label">Sicherung</div>`
         + row('Sichern', 'Lädt eine .json-Datei herunter.', `<button class="btn" id="exp">${icon('download')} Exportieren</button>`)
         + row('Wiederherstellen', 'Eine gesicherte .json-Datei laden.', `<label class="btn">${icon('upload')} Importieren<input type="file" id="imp" accept=".json" hidden></label>`)
         + row('Zurücksetzen', 'Alle Einstellungen auf Anfang (Notizen und Termine bleiben).', `<button class="btn danger" id="reset">Zurücksetzen</button>`);
@@ -229,7 +293,7 @@ function bind(tab) {
   const $ = (s) => content.querySelector(s);
   const $$ = (s) => content.querySelectorAll(s);
   content.querySelector('[data-close]').onclick = close;
-  $$('[data-key]').forEach((el) => (el.onchange = () => { settings[el.dataset.key] = el.checked; changed(el.dataset.key); }));
+  $$('[data-key]').forEach((el) => (el.onchange = () => { settings[el.dataset.key] = el.checked; changed(el.dataset.key === 'profileAuto' ? 'profiles' : el.dataset.key); }));
   $$('[data-text]').forEach((el) => (el.oninput = () => { settings[el.dataset.text] = el.value.trim(); changed(el.dataset.text); }));
   $$('[data-range]').forEach((el) => (el.oninput = () => { settings[el.dataset.range] = +el.value; changed(el.dataset.range); }));
 
@@ -287,6 +351,68 @@ function bind(tab) {
     $$('[data-down]').forEach((el) => (el.onclick = () => move(+el.dataset.down, 1)));
   }
 
+  if (tab === 'profiles') {
+    $$('[data-pf]').forEach((el) => (el.onchange = () => {
+      const p = settings.profiles[+el.dataset.pi];
+      p[el.dataset.pf] = el.dataset.pf === 'name' ? el.value.trim() || 'Profil' : el.value;
+      changed('profiles');
+    }));
+    $$('[data-pdel]').forEach((el) => (el.onclick = () => {
+      if (settings.profiles.length < 2) return;
+      settings.profiles.splice(+el.dataset.pdel, 1); changed('profiles'); show('profiles');
+    }));
+    const add = (src) => {
+      const name = $('#profNew').value.trim() || (src ? src.name + ' (Kopie)' : '');
+      if (!name) return toast('Bitte einen Namen eingeben', true);
+      const layout = src ? structuredClone(src.layout) : Object.keys(WIDGETS).map((id) => ({ id, size: 'm', on: ['clock', 'weather'].includes(id) }));
+      settings.profiles.push({ id: 'p' + uid(), name: name.slice(0, 20), icon: 'star', from: '', layout });
+      changed('profiles'); show('profiles'); toast('Profil angelegt: ' + name);
+    };
+    $('#profAdd').onclick = () => add(null);
+    $('#profNew').onkeydown = (e) => { if (e.key === 'Enter') add(null); };
+    $$('[data-pcopy]').forEach((el) => (el.onclick = () => add(settings.profiles[+el.dataset.pcopy])));
+  }
+
+  if (tab === 'valorant') {
+    const v = settings.valorant;
+    const save = (reload = true) => { saveSettings('valorant'); if (reload) loadValorant(); };
+    $$('[data-vf]').forEach((el) => (el.onchange = () => { v.accounts[+el.dataset.vi][el.dataset.vf] = el.value.trim(); save(); }));
+    $$('[data-vact]').forEach((el) => (el.onclick = () => { v.active = +el.dataset.vact; save(); show('valorant'); }));
+    $$('[data-vtr]').forEach((el) => (el.onclick = () => invoke('launch', { target: trackerUrl(v.accounts[+el.dataset.vtr].riotId), args: '' })));
+    $$('[data-vdel]').forEach((el) => (el.onclick = () => {
+      v.accounts.splice(+el.dataset.vdel, 1);
+      if (v.active >= v.accounts.length) v.active = Math.max(0, v.accounts.length - 1);
+      save(); show('valorant');
+    }));
+    const addAcc = (id, region) => {
+      if (!id.includes('#')) return toast('Bitte als Name#TAG eingeben oder einen tracker.gg-Link einfügen', true);
+      if (v.accounts.find((a) => a.riotId.toLowerCase() === id.toLowerCase())) return toast('Ist schon verknüpft', true);
+      v.accounts.push({ riotId: id, region });
+      v.active = v.accounts.length - 1;
+      save(); show('valorant'); toast('Verknüpft: ' + id);
+    };
+    $('#valAdd').onclick = () => { const raw = $('#valNew').value.trim(); addAcc(parseTrackerUrl(raw) || raw, $('#valReg').value); };
+    $('#valNew').onkeydown = (e) => { if (e.key === 'Enter') $('#valAdd').click(); };
+    $('#valClient').onclick = async () => {
+      if (!isApp) return toast('Nur im Programm verfügbar');
+      const id = await riotIdFromClient();
+      if (!id) return toast('Riot-Client ist nicht geöffnet. Bitte starten und anmelden.', true);
+      addAcc(id, $('#valReg').value);
+    };
+    $('#valKey').onchange = (e) => { v.apiKey = e.target.value.trim(); save(); toast('Schlüssel gespeichert, Daten werden geladen …'); };
+  }
+
+  if (tab === 'focus') {
+    $$('[data-fk]').forEach((el) => (el.onchange = () => { settings.focus[el.dataset.fk] = el.checked; saveSettings('focus'); }));
+  }
+
+  if (tab === 'gallery') {
+    const g = settings.gallery;
+    $$('[data-gd]').forEach((el) => (el.onchange = () => { g.dirs[+el.dataset.gd] = el.value.trim(); saveSettings('gallery'); }));
+    $$('[data-gddel]').forEach((el) => (el.onclick = () => { g.dirs.splice(+el.dataset.gddel, 1); saveSettings('gallery'); show('gallery'); }));
+    $('#gdAdd').onclick = () => { const v = $('#gdNew').value.trim().replace(/^"|"$/g, ''); if (!v) return; g.dirs.push(v); saveSettings('gallery'); show('gallery'); toast('Ordner hinzugefügt. Im Widget auf Aktualisieren klicken.'); };
+  }
+
   if (tab === 'design') {
     $$('[data-accent]').forEach((el) => (el.onclick = () => { settings.accent = el.dataset.accent; changed('accent'); show('design'); }));
     $('#accentPick').oninput = (e) => { settings.accent = e.target.value; changed('accent'); };
@@ -322,12 +448,25 @@ function bind(tab) {
       saveSettings('games'); window.dispatchEvent(new Event('games-changed'));
     }));
     $$('[data-gdel]').forEach((el) => (el.onclick = () => {
+      const g = settings.games[+el.dataset.gdel];
+      if (g?.steam && !settings.steam.hidden.includes(g.steam)) settings.steam.hidden.push(g.steam);
       settings.games.splice(+el.dataset.gdel, 1); saveSettings('games'); window.dispatchEvent(new Event('games-changed')); show('games');
     }));
     $('#addPreset').onclick = () => {
       const v = $('#preset').value; if (v === '') return toast('Bitte zuerst eine Vorlage auswählen', true);
       settings.games.push({ id: uid(), ...PRESETS[+v] }); saveSettings('games'); window.dispatchEvent(new Event('games-changed')); show('games');
     };
+    $('#steamAuto').onchange = (e) => { settings.steam.auto = e.target.checked; saveSettings('steam'); if (e.target.checked) $('#steamNow').click(); };
+    $('#steamDir').onchange = (e) => { settings.steam.dir = e.target.value.trim(); saveSettings('steam'); };
+    $('#steamNow').onclick = async () => {
+      try {
+        const r = await syncSteam();
+        toast(`${r.count} Steam-Spiele gefunden${r.added ? `, ${r.added} neu hinzugefügt` : ''}${r.removed ? `, ${r.removed} entfernt` : ''}`);
+        show('games');
+      } catch (e) { toast(String(e).includes('STEAM_NOT_FOUND') ? 'Steam nicht gefunden. Bitte den Steam-Ordner eintragen.' : 'Steam konnte nicht gelesen werden', true); }
+    };
+    const uh = $('#steamUnhide');
+    if (uh) uh.onclick = () => { settings.steam.hidden = []; saveSettings('steam'); $('#steamNow').click(); };
     $('#addEmpty').onclick = () => {
       settings.games.push({ id: uid(), name: 'Neues Spiel', icon: '🎮', color: '#6366f1', target: '', args: '' });
       saveSettings('games'); window.dispatchEvent(new Event('games-changed')); show('games');
@@ -392,6 +531,23 @@ function bind(tab) {
   }
 
   if (tab === 'backup') {
+    $('#dsCopy').onclick = async () => {
+      const code = exportDesign();
+      try { await navigator.clipboard.writeText(code); toast('Design-Code kopiert! Einfach an Freunde schicken.'); }
+      catch { $('#dsCode').value = code; $('#dsCode').select(); toast('Code steht im Feld unten, bitte mit Strg + C kopieren'); }
+    };
+    $('#dsFile').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([exportDesign()], { type: 'text/plain' }));
+      a.download = 'mein-homescreen-design.hsdesign';
+      a.click(); toast('Design-Datei im Downloads-Ordner gespeichert');
+    };
+    const applyCode = (code) => {
+      try { const d = parseDesign(code); applyDesign(d); toast('Design übernommen'); setTimeout(() => location.reload(), 600); }
+      catch (e) { toast('Code ungültig: ' + e.message, true); }
+    };
+    $('#dsApply').onclick = () => applyCode($('#dsCode').value);
+    $('#dsImp').onchange = async (e) => { const f = e.target.files[0]; if (f) applyCode(await f.text()); };
     $('#exp').onclick = () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([exportAll()], { type: 'application/json' }));

@@ -15,8 +15,15 @@ export const WIDGETS = {
   network:  { name: 'Netzwerk',          icon: 'wifi' },
   quick:    { name: 'Schnellaktionen',   icon: 'zap' },
   streams:  { name: 'Live-Streams',      icon: 'tv' },
+  valorant: { name: 'Valorant',          icon: 'target' },
+  lolnews:  { name: 'League News & Patches', icon: 'news' },
+  habits:   { name: 'Gewohnheiten',      icon: 'flame' },
+  gallery:  { name: 'Screenshots',       icon: 'image' },
+  stats:    { name: 'Wochenrückblick',   icon: 'chart' },
 };
-const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l' };
+const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l', valorant: 'm', lolnews: 'm', habits: 'm', gallery: 'm', stats: 'f' };
+// Diese neuen Widgets starten ausgeblendet (ueber „Layout“ einblendbar)
+const NEW_OFF = ['stats'];
 
 export const SIZES = { xs: 'Mini (1/4)', s: 'Klein (1/3)', m: 'Mittel (1/2)', l: 'Groß (2/3)', f: 'Volle Breite' };
 
@@ -43,6 +50,13 @@ const DEFAULTS = {
   pingHost: '1.1.1.1',
   bg: { mode: 'none', dim: 55, url: '' },
   autoUpdate: true,
+  valorant: { accounts: [], active: 0, apiKey: '' },
+  steam: { auto: true, dir: '', hidden: [] },
+  gallery: { dirs: [] },
+  focus: { withPomodoro: true, dnd: true, muteDiscord: false, hidePanel: true },
+  profiles: [],
+  activeProfile: 'gaming',
+  profileAuto: false,
   layout: [
     { id: 'weather', size: 's', on: true },
     { id: 'clock', size: 's', on: true },
@@ -95,10 +109,36 @@ function merge(def, val) {
 }
 
 export const settings = merge(DEFAULTS, load(KEY, {}));
-// neue Widgets aus spaeteren Versionen ergaenzen
-for (const id of Object.keys(WIDGETS)) {
-  if (!settings.layout.find((w) => w.id === id)) settings.layout.push({ id, size: NEW_SIZES[id] || 'm', on: true });
+
+// ---------- Seiten / Profile (Gaming, Arbeit, Chill) ----------
+// Jedes Profil hat ein eigenes Widget-Layout. settings.layout zeigt immer auf das Layout
+// des aktiven Profils (dasselbe Objekt), damit der restliche Code unveraendert bleibt.
+function presetLayout(on) {
+  const ids = [...on.map((x) => x[0]), ...Object.keys(WIDGETS).filter((id) => !on.find((x) => x[0] === id))];
+  return ids.map((id) => {
+    const o = on.find((x) => x[0] === id);
+    return { id, size: o ? o[1] : NEW_SIZES[id] || 'm', on: !!o };
+  });
 }
+export const PROFILE_ICONS = ['gamepad', 'todo', 'moonz', 'music', 'trophy', 'note', 'sun', 'star', 'flame', 'zap'];
+if (!settings.profiles.length) {
+  settings.profiles = [
+    { id: 'gaming', name: 'Gaming', icon: 'gamepad', from: '17:00', layout: settings.layout },
+    { id: 'work', name: 'Arbeit', icon: 'todo', from: '08:00', layout: presetLayout([['clock', 's'], ['weather', 's'], ['timer', 's'], ['calendar', 'm'], ['todo', 'm'], ['notes', 'm'], ['habits', 'm'], ['system', 'f']]) },
+    { id: 'chill', name: 'Chill', icon: 'moonz', from: '22:00', layout: presetLayout([['media', 'm'], ['weather', 's'], ['clock', 's'], ['streams', 'l'], ['habits', 's'], ['gallery', 'm'], ['lolnews', 'm']]) },
+  ];
+}
+for (const p of settings.profiles) {
+  if (!Array.isArray(p.layout)) p.layout = presetLayout([]);
+  // neue Widgets aus spaeteren Versionen ergaenzen
+  for (const id of Object.keys(WIDGETS)) {
+    if (!p.layout.find((w) => w.id === id)) p.layout.push({ id, size: NEW_SIZES[id] || 'm', on: p.id === settings.profiles[0].id && !NEW_OFF.includes(id) });
+  }
+  p.layout = p.layout.filter((w) => WIDGETS[w.id]);
+}
+if (!settings.profiles.find((p) => p.id === settings.activeProfile)) settings.activeProfile = settings.profiles[0].id;
+settings.layout = settings.profiles.find((p) => p.id === settings.activeProfile).layout;
+export function activeProfile() { return settings.profiles.find((p) => p.id === settings.activeProfile); }
 
 const listeners = new Set();
 export function onSettings(fn) { listeners.add(fn); }
@@ -125,7 +165,7 @@ export function saveEvents() { localStorage.setItem(EKEY, JSON.stringify(events)
 
 // ---------- Export / Import (Sicherung) ----------
 export function exportAll() {
-  return JSON.stringify({ settings, notes, events, todos, playtime, alarms, version: 2 }, null, 2);
+  return JSON.stringify({ settings, notes, events, todos, playtime, alarms, habits, usage, version: 3 }, null, 2);
 }
 export function importAll(text) {
   const data = JSON.parse(text);
@@ -135,6 +175,8 @@ export function importAll(text) {
   if (data.todos) localStorage.setItem(TKEY, JSON.stringify(data.todos));
   if (data.playtime) localStorage.setItem(PKEY, JSON.stringify(data.playtime));
   if (data.alarms) localStorage.setItem(AKEY, JSON.stringify(data.alarms));
+  if (data.habits) localStorage.setItem(HKEY, JSON.stringify(data.habits));
+  if (data.usage) localStorage.setItem(UKEY, JSON.stringify(data.usage));
   location.reload();
 }
 
@@ -154,3 +196,61 @@ export function savePlaytime() { localStorage.setItem(PKEY, JSON.stringify(playt
 const AKEY = 'homescreen.alarms.v1';
 export const alarms = load(AKEY, []);
 export function saveAlarms() { localStorage.setItem(AKEY, JSON.stringify(alarms)); }
+
+// ---------- Gewohnheiten (Wasser, Sport, Lernen …) ----------
+const HKEY = 'homescreen.habits.v1';
+export const habits = load(HKEY, {
+  list: [
+    { id: 'water', name: 'Wasser trinken', icon: '💧', goal: 8, unit: 'Gläser' },
+    { id: 'sport', name: 'Sport', icon: '🏃', goal: 1, unit: '' },
+    { id: 'learn', name: 'Lernen', icon: '📚', goal: 1, unit: '' },
+  ],
+  log: {},
+});
+export function saveHabits() { localStorage.setItem(HKEY, JSON.stringify(habits)); }
+
+// ---------- Aktive Zeit am PC (Sekunden pro Tag) ----------
+const UKEY = 'homescreen.usage.v1';
+export const usage = load(UKEY, {});
+export function saveUsage() { localStorage.setItem(UKEY, JSON.stringify(usage)); }
+
+// ---------- Design teilen (ohne persoenliche Daten) ----------
+const DESIGN_KEYS = ['accent', 'background', 'glass', 'scale', 'effect', 'effectAmount', 'snowCaps', 'rightbar', 'showSeconds'];
+export function exportDesign() {
+  const d = { v: 1, profiles: settings.profiles.map((p) => ({ name: p.name, icon: p.icon, from: p.from, layout: p.layout.map((w) => [w.id, w.size, w.on ? 1 : 0]) })) };
+  for (const k of DESIGN_KEYS) d[k] = settings[k];
+  const bytes = new TextEncoder().encode(JSON.stringify(d));
+  let bin = ''; bytes.forEach((b) => (bin += String.fromCharCode(b)));
+  return 'HSD1.' + btoa(bin);
+}
+export function parseDesign(code) {
+  const raw = String(code).trim().replace(/\s+/g, '');
+  if (!raw.startsWith('HSD1.')) throw new Error('Kein Homescreen-Design-Code');
+  const bin = atob(raw.slice(5));
+  const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+  if (d.v !== 1) throw new Error('Unbekannte Version');
+  return d;
+}
+export function applyDesign(d) {
+  for (const k of DESIGN_KEYS) if (k in d && typeof d[k] === typeof DEFAULTS[k]) settings[k] = d[k];
+  if (Array.isArray(d.profiles) && d.profiles.length) {
+    settings.profiles = d.profiles.slice(0, 8).map((p, i) => {
+      const layout = (p.layout || []).filter((w) => WIDGETS[w[0]] && SIZES[w[1]]).map((w) => ({ id: w[0], size: w[1], on: !!w[2] }));
+      for (const id of Object.keys(WIDGETS)) if (!layout.find((w) => w.id === id)) layout.push({ id, size: NEW_SIZES[id] || 'm', on: false });
+      return { id: 'p' + i + uid(), name: String(p.name || 'Profil').slice(0, 20), icon: PROFILE_ICONS.includes(p.icon) ? p.icon : 'grid', from: /^\d\d:\d\d$/.test(p.from) ? p.from : '', layout };
+    });
+    settings.activeProfile = settings.profiles[0].id;
+    settings.layout = settings.profiles[0].layout;
+  }
+  localStorage.setItem(KEY, JSON.stringify(settings));
+}
+
+// ---------- Erledigte To-dos pro Tag (fuer den Wochenrueckblick) ----------
+const DKEY = 'homescreen.tododone.v1';
+export const todoLog = load(DKEY, {});
+export function logTodo(done) {
+  const d = new Date();
+  const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  todoLog[k] = Math.max(0, (todoLog[k] || 0) + (done ? 1 : -1));
+  localStorage.setItem(DKEY, JSON.stringify(todoLog));
+}

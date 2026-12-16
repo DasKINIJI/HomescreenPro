@@ -14,7 +14,7 @@
     <aside class="sidebar">
       <div class="brand"><div class="logo">HS</div><span id="brandName">Homescreen</span><span class="season-ico" id="seasonIco"></span></div>
       <div class="search">
-        <label><span id="searchIco"></span><input id="search" placeholder="Suchen" autocomplete="off" spellcheck="false"><kbd>Strg K</kbd></label>
+        <label><span id="searchIco"></span><input id="search" placeholder="Suchen" autocomplete="off" spellcheck="false"><button type="button" class="mic-btn" id="micBtn" title="Sprachbefehl (Strg + Umschalt + M)"></button><kbd>Strg K</kbd></label>
         <div class="search-results" id="searchResults" hidden></div>
       </div>
       <nav class="nav" id="nav"></nav>
@@ -22,7 +22,7 @@
         <div class="status-line" id="sideDiscord"><span class="dot"></span><span>Discord …</span></div>
         <div class="user">
           <div class="avatar" id="avatar">H</div>
-          <div><b id="userName"></b><small id="sideInfo"></small></div>
+          <div><b id="userName" title="Name ändern" style="cursor:pointer"></b><small id="sideInfo"></small></div>
           <button class="icon-btn" id="hideBtn" title="Ausblenden"></button>
         </div>
       </div>
@@ -54,10 +54,12 @@
       </header>
 
       <div class="editing-hint" id="editHint"></div>
-      <section class="page" id="page-home"><div class="grid" id="grid"></div></section>
+      <section class="page" id="page-home"><div class="profile-bar" id="profileBar"></div><div class="grid" id="grid"></div></section>
       <section class="page" id="page-calendar" hidden></section>
       <section class="page" id="page-notes" hidden></section>
       <section class="page" id="page-games" hidden></section>
+      <section class="page" id="page-gallery" hidden></section>
+      <section class="page" id="page-stats" hidden></section>
     </main>
 
     <!-- Rechte Leiste -->

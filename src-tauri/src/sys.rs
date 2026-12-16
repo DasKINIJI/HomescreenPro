@@ -109,6 +109,42 @@ fn process_names() -> Vec<String> {
     Vec::new()
 }
 
+
+/// Liste aller Prozesse (ID, Name in Kleinbuchstaben) ueber einen Toolhelp-Schnappschuss.
+/// Oeffnet keinen Prozess.
+#[cfg(windows)]
+pub fn process_list() -> Vec<(u32, String)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                out.push((entry.th32ProcessID, String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase()));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn process_list() -> Vec<(u32, String)> {
+    Vec::new()
+}
+
 #[cfg(windows)]
 mod gpu {
     use windows::core::PCWSTR;

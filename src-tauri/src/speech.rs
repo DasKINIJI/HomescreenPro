@@ -1,0 +1,728 @@
+// Lokale Sprach-KI fuer Jarvis: Spracherkennung (NVIDIA Parakeet, deutsch), Satz-Erkennung
+// (Silero VAD) und natuerliche Stimmen (Piper). Alles laeuft ueber sherpa-onnx direkt auf dem PC.
+// Die Bibliothek wird erst beim Einschalten geladen, damit das Programm auch ohne sie startet.
+// Mikrofon-Ton wird nur im Arbeitsspeicher verarbeitet, nichts wird gespeichert oder verschickt.
+use crate::sherpa_ffi as ffi;
+use serde::Serialize;
+use std::ffi::{CStr, CString};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const SR: i32 = 16000;
+
+// ---------------------------------------------------------------- Pfade
+struct Paths {
+    lib_dir: PathBuf,
+    espeak: PathBuf,
+    vad: PathBuf,
+    models: PathBuf,
+}
+static PATHS: OnceLock<Paths> = OnceLock::new();
+
+/// `res` = Ordner mit DLLs, espeak-ng-data und silero_vad.onnx; `data` = Ordner fuer Downloads.
+pub fn init(res: PathBuf, data: PathBuf) {
+    let _ = PATHS.set(Paths {
+        espeak: res.join("espeak-ng-data"),
+        vad: res.join("silero_vad.onnx"),
+        lib_dir: res,
+        models: data,
+    });
+}
+fn paths() -> Result<&'static Paths, String> {
+    PATHS.get().ok_or_else(|| "Sprachpaket nicht initialisiert".to_string())
+}
+fn cs(p: &Path) -> CString {
+    CString::new(p.to_string_lossy().as_bytes()).unwrap_or_default()
+}
+fn c(s: &str) -> CString {
+    CString::new(s).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------- Modelle (Download-Liste)
+struct DlFile {
+    name: &'static str,
+    size: u64,
+    sha256: &'static str,
+}
+const HF: &str = "https://huggingface.co";
+const ASR_REPO: &str = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+const ASR_FILES: &[DlFile] = &[
+    DlFile { name: "encoder.int8.onnx", size: 653312901, sha256: "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8" },
+    DlFile { name: "decoder.int8.onnx", size: 11845274, sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5" },
+    DlFile { name: "joiner.int8.onnx", size: 6355277, sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98" },
+    DlFile { name: "tokens.txt", size: 93939, sha256: "" },
+    DlFile { name: "bpe.vocab", size: 117408, sha256: "" },
+];
+
+#[derive(Serialize, Clone)]
+pub struct VoiceInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub desc: &'static str,
+    pub mb: u32,
+    pub installed: bool,
+}
+struct VoiceDef {
+    id: &'static str,
+    name: &'static str,
+    desc: &'static str,
+    onnx: DlFile,
+    tokens: u64,
+}
+const VOICES: &[VoiceDef] = &[
+    VoiceDef { id: "thorsten-high", name: "Thorsten", desc: "männlich, sehr natürlich (empfohlen)", onnx: DlFile { name: "de_DE-thorsten-high.onnx", size: 113895328, sha256: "d3d0f8fc180fd28b64a286452572e4ea0716e45ac068ee6ee678f89777034e39" }, tokens: 921 },
+    VoiceDef { id: "miro-high", name: "Miro", desc: "männlich, ruhig", onnx: DlFile { name: "de_DE-miro-high.onnx", size: 63153773, sha256: "498bd13123b6e909ed177b982cb99e5e04a9d510eb81ffaba5c643bce5f446aa" }, tokens: 954 },
+    VoiceDef { id: "karlsson-low", name: "Karlsson", desc: "männlich, tief", onnx: DlFile { name: "de_DE-karlsson-low.onnx", size: 63104653, sha256: "8839435e5e51db084a479a2b78440227589e0aa3a87027ebc3b37c49826bb831" }, tokens: 763 },
+    VoiceDef { id: "dii-high", name: "Dii", desc: "weiblich, klar", onnx: DlFile { name: "de_DE-dii-high.onnx", size: 63153773, sha256: "5c7651b27528698f4d2c2dee443fbe1f8765eef166daba85c147480ef143652a" }, tokens: 954 },
+    VoiceDef { id: "kerstin-low", name: "Kerstin", desc: "weiblich", onnx: DlFile { name: "de_DE-kerstin-low.onnx", size: 63104653, sha256: "c68bd25ba1cf1a0e92844a72615a5739b94eb176220dd4b229e05a2187c65789" }, tokens: 763 },
+    VoiceDef { id: "ramona-low", name: "Ramona", desc: "weiblich", onnx: DlFile { name: "de_DE-ramona-low.onnx", size: 63104653, sha256: "80c84ca1829bea263930133f7b495c6de2b79fd689df82532cb1fc1974860b54" }, tokens: 763 },
+];
+
+fn asr_dir() -> Result<PathBuf, String> {
+    Ok(paths()?.models.join("asr-parakeet-v3"))
+}
+fn voice_dir(id: &str) -> Result<PathBuf, String> {
+    Ok(paths()?.models.join("voices").join(id))
+}
+fn complete(dir: &Path, files: &[(&str, u64)]) -> bool {
+    files.iter().all(|(n, s)| std::fs::metadata(dir.join(n)).map(|m| m.len() == *s).unwrap_or(false))
+}
+fn asr_installed() -> bool {
+    asr_dir().map(|d| complete(&d, &ASR_FILES.iter().map(|f| (f.name, f.size)).collect::<Vec<_>>())).unwrap_or(false)
+}
+fn voice_installed(v: &VoiceDef) -> bool {
+    voice_dir(v.id).map(|d| complete(&d, &[(v.onnx.name, v.onnx.size), ("tokens.txt", v.tokens)])).unwrap_or(false)
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    pub engine: bool,
+    pub engine_error: String,
+    pub asr: bool,
+    pub asr_mb: u32,
+    pub voices: Vec<VoiceInfo>,
+    pub listening: bool,
+}
+pub fn status() -> Status {
+    let (engine, engine_error) = match api() {
+        Ok(_) => (true, String::new()),
+        Err(e) => (false, e),
+    };
+    Status {
+        engine,
+        engine_error,
+        asr: asr_installed(),
+        asr_mb: (ASR_FILES.iter().map(|f| f.size).sum::<u64>() / 1_000_000) as u32,
+        voices: VOICES
+            .iter()
+            .map(|v| VoiceInfo { id: v.id, name: v.name, desc: v.desc, mb: (v.onnx.size / 1_000_000) as u32, installed: voice_installed(v) })
+            .collect(),
+        listening: MIC_RUNNING.load(Ordering::SeqCst),
+    }
+}
+
+// ---------------------------------------------------------------- Download
+static DL_CANCEL: AtomicBool = AtomicBool::new(false);
+pub fn download_cancel() {
+    DL_CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// what = "asr" oder "voice:<id>". `progress(done, total)` wird regelmaessig aufgerufen.
+pub fn download(what: &str, progress: impl Fn(u64, u64)) -> Result<(), String> {
+    DL_CANCEL.store(false, Ordering::SeqCst);
+    let (repo, dir, files): (String, PathBuf, Vec<(&str, u64, &str)>) = if what == "asr" {
+        (ASR_REPO.into(), asr_dir()?, ASR_FILES.iter().map(|f| (f.name, f.size, f.sha256)).collect())
+    } else if let Some(id) = what.strip_prefix("voice:") {
+        let v = VOICES.iter().find(|v| v.id == id).ok_or("Unbekannte Stimme")?;
+        (format!("csukuangfj/vits-piper-de_DE-{}", v.id), voice_dir(v.id)?, vec![(v.onnx.name, v.onnx.size, v.onnx.sha256), ("tokens.txt", v.tokens, "")])
+    } else {
+        return Err("Unbekannter Download".into());
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let total: u64 = files.iter().map(|f| f.1).sum();
+    let mut done = 0u64;
+    for (name, size, sha) in files {
+        let target = dir.join(name);
+        if std::fs::metadata(&target).map(|m| m.len() == size).unwrap_or(false) {
+            done += size;
+            progress(done, total);
+            continue;
+        }
+        let url = format!("{HF}/{repo}/resolve/main/{name}");
+        let part = dir.join(format!("{name}.part"));
+        let mut resp = ureq::get(&url).call().map_err(|e| format!("Download fehlgeschlagen: {e}"))?;
+        let mut reader = resp.body_mut().with_config().limit(2_000_000_000).reader();
+        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+        let mut buf = vec![0u8; 1 << 16];
+        let mut got = 0u64;
+        let mut last = Instant::now();
+        loop {
+            if DL_CANCEL.load(Ordering::SeqCst) {
+                drop(out);
+                let _ = std::fs::remove_file(&part);
+                return Err("CANCELLED".into());
+            }
+            let n = reader.read(&mut buf).map_err(|e| format!("Download unterbrochen: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            sha2::Digest::update(&mut hasher, &buf[..n]);
+            out.write_all(&buf[..n]).map_err(|e| format!("Speichern fehlgeschlagen: {e}"))?;
+            got += n as u64;
+            if last.elapsed() > Duration::from_millis(250) {
+                last = Instant::now();
+                progress(done + got, total);
+            }
+        }
+        out.flush().map_err(|e| e.to_string())?;
+        drop(out);
+        if got != size {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("{name}: unvollständig ({got} von {size} Bytes)"));
+        }
+        if !sha.is_empty() {
+            let h = sha2::Digest::finalize(hasher);
+            let hex: String = h.iter().map(|b| format!("{b:02x}")).collect();
+            if hex != sha {
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("{name}: Prüfsumme stimmt nicht"));
+            }
+        }
+        std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
+        done += size;
+        progress(done, total);
+    }
+    Ok(())
+}
+
+pub fn delete(what: &str) -> Result<(), String> {
+    stop_listening();
+    if what == "asr" {
+        *REC.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(asr_dir()?);
+    } else if let Some(id) = what.strip_prefix("voice:") {
+        let mut t = TTS.lock().unwrap();
+        if t.as_ref().map(|x| x.id == id).unwrap_or(false) {
+            *t = None;
+        }
+        let _ = std::fs::remove_dir_all(voice_dir(id)?);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- Bibliothek laden
+static API: OnceLock<Result<ffi::Api, String>> = OnceLock::new();
+fn api() -> Result<&'static ffi::Api, String> {
+    API.get_or_init(|| unsafe { load_api() }).as_ref().map_err(|e| e.clone())
+}
+unsafe fn load_api() -> Result<ffi::Api, String> {
+    let dir = &paths()?.lib_dir;
+    #[cfg(windows)]
+    let lib = {
+        use libloading::os::windows::{Library, LOAD_WITH_ALTERED_SEARCH_PATH};
+        // Zuerst die eigene onnxruntime.dll laden (Windows hat in System32 eine aeltere gleichen Namens).
+        let ort = Library::load_with_flags(dir.join("onnxruntime.dll"), LOAD_WITH_ALTERED_SEARCH_PATH)
+            .map_err(|e| format!("onnxruntime.dll: {e}"))?;
+        std::mem::forget(ort);
+        let l = Library::load_with_flags(dir.join("sherpa-onnx-c-api.dll"), LOAD_WITH_ALTERED_SEARCH_PATH)
+            .map_err(|e| format!("sherpa-onnx-c-api.dll: {e}"))?;
+        libloading::Library::from(l)
+    };
+    #[cfg(not(windows))]
+    let lib = {
+        let ort = libloading::Library::new(dir.join("libonnxruntime.so")).map_err(|e| e.to_string())?;
+        std::mem::forget(ort);
+        libloading::Library::new(dir.join("libsherpa-onnx-c-api.so")).map_err(|e| e.to_string())?
+    };
+    ffi::Api::load(lib).map_err(|e| format!("Sprachbibliothek passt nicht: {e}"))
+}
+
+fn threads() -> i32 {
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) as i32;
+    (n / 4).clamp(1, 4)
+}
+
+// ---------------------------------------------------------------- Spracherkennung
+struct Rec(*const ffi::OfflineRecognizer);
+unsafe impl Send for Rec {}
+static REC: Mutex<Option<Rec>> = Mutex::new(None);
+
+fn with_rec<T>(f: impl FnOnce(&ffi::Api, *const ffi::OfflineRecognizer) -> T) -> Result<T, String> {
+    let a = api()?;
+    let mut g = REC.lock().map_err(|_| "lock")?;
+    if g.is_none() {
+        if !asr_installed() {
+            return Err("NO_MODEL".into());
+        }
+        let d = asr_dir()?;
+        let (enc, dec, join, tok, bpe) = (cs(&d.join("encoder.int8.onnx")), cs(&d.join("decoder.int8.onnx")), cs(&d.join("joiner.int8.onnx")), cs(&d.join("tokens.txt")), cs(&d.join("bpe.vocab")));
+        let (cpu, mt, unit, method) = (c("cpu"), c("nemo_transducer"), c("bpe"), c("modified_beam_search"));
+        let mut cfg: ffi::OfflineRecognizerConfig = unsafe { std::mem::zeroed() };
+        cfg.feat_config.sample_rate = SR;
+        cfg.feat_config.feature_dim = 80;
+        cfg.model_config.transducer.encoder = enc.as_ptr();
+        cfg.model_config.transducer.decoder = dec.as_ptr();
+        cfg.model_config.transducer.joiner = join.as_ptr();
+        cfg.model_config.tokens = tok.as_ptr();
+        cfg.model_config.num_threads = threads();
+        cfg.model_config.provider = cpu.as_ptr();
+        cfg.model_config.model_type = mt.as_ptr();
+        cfg.model_config.modeling_unit = unit.as_ptr();
+        cfg.model_config.bpe_vocab = bpe.as_ptr();
+        cfg.decoding_method = method.as_ptr();
+        cfg.max_active_paths = 4;
+        cfg.hotwords_score = 2.0;
+        let r = unsafe { (a.SherpaOnnxCreateOfflineRecognizer)(&cfg) };
+        if r.is_null() {
+            return Err("Spracherkennung konnte nicht geladen werden".into());
+        }
+        *g = Some(Rec(r));
+    }
+    Ok(f(a, g.as_ref().unwrap().0))
+}
+
+/// Text aus 16-kHz-Mono-Samples. `hotwords` (mit "/" getrennt) werden bevorzugt erkannt.
+pub fn transcribe(samples: &[f32], hotwords: &str) -> Result<String, String> {
+    with_rec(|a, r| unsafe {
+        let hw = c(hotwords);
+        let s = if hotwords.is_empty() { (a.SherpaOnnxCreateOfflineStream)(r) } else { (a.SherpaOnnxCreateOfflineStreamWithHotwords)(r, hw.as_ptr()) };
+        if s.is_null() {
+            return String::new();
+        }
+        (a.SherpaOnnxAcceptWaveformOffline)(s, SR, samples.as_ptr(), samples.len() as i32);
+        (a.SherpaOnnxDecodeOfflineStream)(r, s);
+        let j = (a.SherpaOnnxGetOfflineStreamResultAsJson)(s);
+        let text = if j.is_null() {
+            String::new()
+        } else {
+            let v: serde_json::Value = serde_json::from_slice(CStr::from_ptr(j).to_bytes()).unwrap_or_default();
+            (a.SherpaOnnxDestroyOfflineStreamResultJson)(j);
+            v["text"].as_str().unwrap_or("").trim().to_string()
+        };
+        (a.SherpaOnnxDestroyOfflineStream)(s);
+        text
+    })
+}
+
+// ---------------------------------------------------------------- Stimme (Text zu Sprache)
+struct Tts {
+    id: String,
+    p: *const ffi::SherpaOnnxOfflineTts,
+}
+unsafe impl Send for Tts {}
+static TTS: Mutex<Option<Tts>> = Mutex::new(None);
+
+/// Erzeugt eine WAV-Datei (16 bit) im Speicher.
+pub fn speak(text: &str, voice: &str, speed: f32) -> Result<Vec<u8>, String> {
+    let a = api()?;
+    let v = VOICES.iter().find(|v| v.id == voice).ok_or("Unbekannte Stimme")?;
+    if !voice_installed(v) {
+        return Err("NO_VOICE".into());
+    }
+    let mut g = TTS.lock().map_err(|_| "lock")?;
+    if g.as_ref().map(|t| t.id != voice).unwrap_or(true) {
+        if let Some(old) = g.take() {
+            unsafe { (a.SherpaOnnxDestroyOfflineTts)(old.p) };
+        }
+        let d = voice_dir(voice)?;
+        let (model, tok, data, cpu) = (cs(&d.join(v.onnx.name)), cs(&d.join("tokens.txt")), cs(&paths()?.espeak), c("cpu"));
+        let mut cfg: ffi::OfflineTtsConfig = unsafe { std::mem::zeroed() };
+        cfg.model.vits.model = model.as_ptr();
+        cfg.model.vits.tokens = tok.as_ptr();
+        cfg.model.vits.data_dir = data.as_ptr();
+        cfg.model.vits.noise_scale = 0.667;
+        cfg.model.vits.noise_scale_w = 0.8;
+        cfg.model.vits.length_scale = 1.0;
+        cfg.model.num_threads = threads().max(2);
+        cfg.model.provider = cpu.as_ptr();
+        cfg.max_num_sentences = 1;
+        let p = unsafe { (a.SherpaOnnxCreateOfflineTts)(&cfg) };
+        if p.is_null() {
+            return Err("Stimme konnte nicht geladen werden".into());
+        }
+        *g = Some(Tts { id: voice.to_string(), p });
+    }
+    let t = g.as_ref().unwrap();
+    let txt = c(text);
+    let mut gc: ffi::SherpaOnnxGenerationConfig = unsafe { std::mem::zeroed() };
+    gc.speed = speed.clamp(0.5, 2.0);
+    gc.silence_scale = 0.2;
+    gc.sid = 0;
+    unsafe {
+        let au = (a.SherpaOnnxOfflineTtsGenerateWithConfig)(t.p, txt.as_ptr(), &gc, None, std::ptr::null_mut());
+        if au.is_null() || (*au).n <= 0 {
+            if !au.is_null() {
+                (a.SherpaOnnxDestroyOfflineTtsGeneratedAudio)(au);
+            }
+            return Err("Sprachausgabe fehlgeschlagen".into());
+        }
+        let s = std::slice::from_raw_parts((*au).samples, (*au).n as usize);
+        let wav = wav16(s, (*au).sample_rate as u32);
+        (a.SherpaOnnxDestroyOfflineTtsGeneratedAudio)(au);
+        Ok(wav)
+    }
+}
+
+fn wav16(s: &[f32], sr: u32) -> Vec<u8> {
+    let data_len = (s.len() * 2) as u32;
+    let mut w = Vec::with_capacity(44 + data_len as usize);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data_len).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes());
+    w.extend_from_slice(&sr.to_le_bytes());
+    w.extend_from_slice(&(sr * 2).to_le_bytes());
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&data_len.to_le_bytes());
+    for x in s {
+        w.extend_from_slice(&((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    w
+}
+
+// ---------------------------------------------------------------- Aktivierungswort
+fn norm(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'ä' => 'a',
+            'ö' => 'o',
+            'ü' => 'u',
+            'ß' => 's',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect()
+}
+fn lev(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + usize::from(a[i - 1] != b[j - 1]));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+const FILLER: &[&str] = &["hey", "hei", "hallo", "hi", "ok", "okay", "oke", "oh", "ey", "he", "ja", "na", "also", "ah", "ahm", "ach", "du", "yo"];
+
+/// Prueft, ob der Satz mit dem Aktivierungswort beginnt. Gibt den restlichen Befehl zurueck.
+pub fn match_wake(text: &str, wake: &str) -> Option<String> {
+    let w = norm(wake).split_whitespace().collect::<String>();
+    if w.is_empty() {
+        return None;
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let tol = if w.chars().count() <= 4 { 1 } else { 2 };
+    let mut i = 0;
+    while i < words.len() && i < 4 {
+        let n = norm(words[i]).split_whitespace().collect::<String>();
+        // auch zwei Woerter zusammen pruefen ("Jar vis")
+        let n2 = words.get(i + 1).map(|x| format!("{n}{}", norm(x).split_whitespace().collect::<String>()));
+        if lev(&n, &w) <= tol {
+            return Some(rest(&words[i + 1..]));
+        }
+        if let Some(n2) = n2 {
+            if lev(&n2, &w) <= tol.min(1) {
+                return Some(rest(&words[i + 2..]));
+            }
+        }
+        if !FILLER.contains(&n.as_str()) && !n.is_empty() {
+            // erstes "echtes" Wort ist nicht das Aktivierungswort
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+fn rest(words: &[&str]) -> String {
+    words
+        .join(" ")
+        .trim_start_matches(|c: char| c == ',' || c == '.' || c == '!' || c == '?' || c.is_whitespace())
+        .trim()
+        .to_string()
+}
+
+// ---------------------------------------------------------------- Mikrofon + Satz-Erkennung (Hintergrund)
+static MIC_RUNNING: AtomicBool = AtomicBool::new(false);
+static MIC_GEN: AtomicU64 = AtomicU64::new(0);
+static PAUSED: AtomicBool = AtomicBool::new(false);
+static WAKE: Mutex<Option<WakeCfg>> = Mutex::new(None);
+static COMMAND: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
+static ON_ERROR: OnceLock<Box<dyn Fn(String) + Send + Sync>> = OnceLock::new();
+
+#[derive(Clone)]
+struct WakeCfg {
+    words: Vec<String>,
+    on_hit: Arc<dyn Fn(String, String) + Send + Sync>,
+}
+
+pub fn set_error_handler(f: impl Fn(String) + Send + Sync + 'static) {
+    let _ = ON_ERROR.set(Box::new(f));
+}
+fn report(e: String) {
+    if let Some(f) = ON_ERROR.get() {
+        f(e);
+    }
+}
+
+pub fn pause(p: bool) {
+    PAUSED.store(p, Ordering::SeqCst);
+}
+
+/// Hoert dauerhaft auf das Aktivierungswort. on_hit(satz, befehl) – befehl kann leer sein.
+pub fn wake_start(words: Vec<String>, on_hit: impl Fn(String, String) + Send + Sync + 'static) -> Result<(), String> {
+    api()?;
+    if !asr_installed() {
+        return Err("NO_MODEL".into());
+    }
+    *WAKE.lock().unwrap() = Some(WakeCfg { words, on_hit: Arc::new(on_hit) });
+    PAUSED.store(false, Ordering::SeqCst);
+    ensure_mic();
+    Ok(())
+}
+pub fn stop_listening() {
+    *WAKE.lock().unwrap() = None;
+    *COMMAND.lock().unwrap() = None;
+    MIC_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Wartet auf den naechsten gesprochenen Satz (fuer Befehle ohne Aktivierungswort).
+pub fn listen_command(timeout: Duration, hotwords: &str) -> Result<String, String> {
+    api()?;
+    if !asr_installed() {
+        return Err("NO_MODEL".into());
+    }
+    let (tx, rx) = mpsc::channel();
+    *COMMAND.lock().unwrap() = Some(tx);
+    HOTWORDS.lock().unwrap().clone_from(&hotwords.to_string());
+    PAUSED.store(false, Ordering::SeqCst);
+    ensure_mic();
+    let r = rx.recv_timeout(timeout).unwrap_or_default();
+    *COMMAND.lock().unwrap() = None;
+    Ok(r)
+}
+static HOTWORDS: Mutex<String> = Mutex::new(String::new());
+
+fn wanted() -> bool {
+    WAKE.lock().map(|w| w.is_some()).unwrap_or(false) || COMMAND.lock().map(|c| c.is_some()).unwrap_or(false)
+}
+
+fn ensure_mic() {
+    if MIC_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let my = MIC_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let r = mic_loop(my);
+        MIC_RUNNING.store(false, Ordering::SeqCst);
+        if let Err(e) = r {
+            report(e);
+        }
+    });
+}
+
+struct Vad(*const ffi::VoiceActivityDetector);
+impl Drop for Vad {
+    fn drop(&mut self) {
+        if let Ok(a) = api() {
+            unsafe { (a.SherpaOnnxDestroyVoiceActivityDetector)(self.0) };
+        }
+    }
+}
+fn new_vad() -> Result<Vad, String> {
+    let a = api()?;
+    let m = cs(&paths()?.vad);
+    let cpu = c("cpu");
+    let mut cfg: ffi::VadModelConfig = unsafe { std::mem::zeroed() };
+    cfg.silero_vad.model = m.as_ptr();
+    cfg.silero_vad.threshold = 0.5;
+    cfg.silero_vad.min_silence_duration = 0.6;
+    cfg.silero_vad.min_speech_duration = 0.25;
+    cfg.silero_vad.window_size = 512;
+    cfg.silero_vad.max_speech_duration = 12.0;
+    cfg.sample_rate = SR;
+    cfg.num_threads = 1;
+    cfg.provider = cpu.as_ptr();
+    let v = unsafe { (a.SherpaOnnxCreateVoiceActivityDetector)(&cfg, 30.0) };
+    if v.is_null() {
+        return Err("Satz-Erkennung (VAD) konnte nicht geladen werden".into());
+    }
+    Ok(Vad(v))
+}
+
+/// Fuettert Mikrofon-Samples in die Satz-Erkennung und verarbeitet fertige Saetze.
+pub struct Segmenter {
+    vad: Vad,
+    buf: Vec<f32>,
+}
+impl Segmenter {
+    pub fn new() -> Result<Self, String> {
+        Ok(Self { vad: new_vad()?, buf: Vec::with_capacity(1024) })
+    }
+    /// Gibt fertige Saetze (16 kHz) zurueck.
+    pub fn push(&mut self, samples: &[f32]) -> Vec<Vec<f32>> {
+        let a = match api() {
+            Ok(a) => a,
+            Err(_) => return vec![],
+        };
+        let mut out = vec![];
+        self.buf.extend_from_slice(samples);
+        let mut off = 0;
+        while self.buf.len() - off >= 512 {
+            unsafe { (a.SherpaOnnxVoiceActivityDetectorAcceptWaveform)(self.vad.0, self.buf[off..].as_ptr(), 512) };
+            off += 512;
+            unsafe {
+                while (a.SherpaOnnxVoiceActivityDetectorEmpty)(self.vad.0) == 0 {
+                    let seg = (a.SherpaOnnxVoiceActivityDetectorFront)(self.vad.0);
+                    if !seg.is_null() {
+                        out.push(std::slice::from_raw_parts((*seg).samples, (*seg).n as usize).to_vec());
+                        (a.SherpaOnnxDestroySpeechSegment)(seg);
+                    }
+                    (a.SherpaOnnxVoiceActivityDetectorPop)(self.vad.0);
+                }
+            }
+        }
+        self.buf.drain(..off);
+        out
+    }
+    pub fn reset(&mut self) {
+        if let Ok(a) = api() {
+            unsafe { (a.SherpaOnnxVoiceActivityDetectorReset)(self.vad.0) };
+        }
+        self.buf.clear();
+    }
+}
+
+/// Ein fertig erkannter Satz: an wartenden Befehl geben oder auf Aktivierungswort pruefen.
+pub fn handle_segment(seg: &[f32]) {
+    if seg.len() < (SR as usize) / 4 {
+        return;
+    }
+    let cmd = COMMAND.lock().unwrap().clone();
+    if let Some(tx) = cmd {
+        let hw = HOTWORDS.lock().unwrap().clone();
+        let text = transcribe(seg, &hw).unwrap_or_default();
+        if !text.is_empty() {
+            *COMMAND.lock().unwrap() = None;
+            let _ = tx.send(text);
+        }
+        return;
+    }
+    let Some(w) = WAKE.lock().unwrap().clone() else { return };
+    // Fuer das Aktivierungswort reichen die ersten 8 Sekunden (spart Rechenzeit bei langen Saetzen)
+    let part = &seg[..seg.len().min(SR as usize * 8)];
+    let text = match transcribe(part, &w.words.join("/")) {
+        Ok(t) => t,
+        Err(e) => {
+            report(e);
+            return;
+        }
+    };
+    for word in &w.words {
+        if let Some(command) = match_wake(&text, word) {
+            // Rest des Satzes ggf. vollstaendig erkennen
+            let command = if seg.len() > part.len() {
+                let full = transcribe(seg, &w.words.join("/")).unwrap_or(text.clone());
+                match_wake(&full, word).unwrap_or(command)
+            } else {
+                command
+            };
+            PAUSED.store(true, Ordering::SeqCst);
+            (w.on_hit)(text.clone(), command);
+            return;
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn mic_loop(_my: u64) -> Result<(), String> {
+    Err("Mikrofon wird nur unter Windows unterstützt".into())
+}
+
+#[cfg(windows)]
+fn mic_loop(my: u64) -> Result<(), String> {
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let mut seg = Segmenter::new()?;
+    let alive = || MIC_GEN.load(Ordering::SeqCst) == my && wanted();
+    let mut fails = 0;
+    while alive() {
+        let r: windows::core::Result<()> = (|| unsafe {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let dev = en.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+            let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+            let fmt = WAVEFORMATEX {
+                wFormatTag: 3, // IEEE float
+                nChannels: 1,
+                nSamplesPerSec: SR as u32,
+                nAvgBytesPerSec: SR as u32 * 4,
+                nBlockAlign: 4,
+                wBitsPerSample: 32,
+                cbSize: 0,
+            };
+            // Windows wandelt das Mikrofon-Format automatisch in 16 kHz Mono um
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 2_000_000, 0, &fmt, None)?;
+            let cap: IAudioCaptureClient = client.GetService()?;
+            client.Start()?;
+            fails = 0;
+            let mut was_paused = false;
+            while alive() {
+                std::thread::sleep(Duration::from_millis(30));
+                loop {
+                    let mut data = std::ptr::null_mut();
+                    let mut frames = 0u32;
+                    let mut flags = 0u32;
+                    cap.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                    if frames == 0 {
+                        break;
+                    }
+                    let paused = PAUSED.load(Ordering::SeqCst);
+                    if !paused {
+                        let s: &[f32] = if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
+                            &[]
+                        } else {
+                            std::slice::from_raw_parts(data as *const f32, frames as usize)
+                        };
+                        let owned: Vec<f32> = if s.is_empty() { vec![0.0; frames as usize] } else { s.to_vec() };
+                        cap.ReleaseBuffer(frames)?;
+                        for sentence in seg.push(&owned) {
+                            handle_segment(&sentence);
+                        }
+                    } else {
+                        cap.ReleaseBuffer(frames)?;
+                    }
+                    if paused != was_paused {
+                        was_paused = paused;
+                        seg.reset();
+                    }
+                }
+            }
+            let _ = client.Stop();
+            Ok(())
+        })();
+        if let Err(e) = r {
+            fails += 1;
+            if fails == 3 {
+                report(format!("MIC 0x{:08X} {}", e.code().0 as u32, e.message()));
+            }
+            std::thread::sleep(Duration::from_secs(if fails > 3 { 10 } else { 1 }));
+        }
+    }
+    Ok(())
+}

@@ -28,7 +28,60 @@ function pickVoice() {
     || list.find((v) => /^de/i.test(v.lang) && /conrad|killian|stefan|florian|ralf|male/i.test(v.name))
     || list.find((v) => /^de/i.test(v.lang)) || list[0] || null;
 }
-export function speak(text) {
+// Lokale KI-Sprachengine (Spracherkennung + natuerliche Stimmen), falls installiert
+export const eng = { engine: false, asr: false, voices: [], error: '' };
+export async function refreshEngine() {
+  try {
+    const s = await invoke('speech_status');
+    Object.assign(eng, { engine: s.engine, asr: s.asr, voices: s.voices, error: s.engine_error, asrMb: s.asr_mb });
+  } catch { /* alte Version */ }
+  return eng;
+}
+const useAI = () => isApp && eng.engine && eng.asr;
+/** Welche Piper-Stimme gilt? '' = Windows-Stimme */
+export function piperVoice() {
+  const v = J().voice || '';
+  const inst = eng.voices.filter((x) => x.installed);
+  if (v.startsWith('piper:')) return inst.find((x) => 'piper:' + x.id === v)?.id || '';
+  if (!v) return inst.find((x) => x.id === 'thorsten-high')?.id || inst[0]?.id || '';
+  return '';
+}
+
+let playing = null;
+function stopAudio() {
+  window.speechSynthesis?.cancel();
+  try { playing?.stop(); } catch { /* schon aus */ }
+  playing = null;
+}
+const micPause = (p) => { if (!isApp) return; invoke(useAI() ? 'speech_pause' : 'wake_pause', { paused: p }).catch(() => {}); };
+
+export async function speak(text, forceVoice) {
+  if (!text) return;
+  const pv = forceVoice ?? piperVoice();
+  if (pv && isApp && eng.engine) {
+    try {
+      // "Sir" spricht die deutsche Stimme sonst wie "Sier"
+      const say = text.replace(/\bSir\b/g, 'Sör');
+      const buf = await invoke('speech_tts', { text: say, voice: pv, speed: Math.max(0.6, Math.min(1.6, J().rate || 1)) });
+      actx ||= new AudioContext();
+      if (actx.state === 'suspended') await actx.resume();
+      const audio = await actx.decodeAudioData(buf instanceof ArrayBuffer ? buf : new Uint8Array(buf).buffer);
+      await new Promise((resolve) => {
+        stopAudio();
+        const src = actx.createBufferSource();
+        src.buffer = audio;
+        src.connect(actx.destination);
+        src.onended = resolve;
+        playing = src;
+        src.start();
+        setTimeout(resolve, audio.duration * 1000 + 1500);
+      });
+      return;
+    } catch (e) { console.warn('tts', e); }
+  }
+  return speakWindows(text);
+}
+function speakWindows(text) {
   return new Promise((resolve) => {
     const s = window.speechSynthesis;
     if (!s || !text) return resolve();
@@ -101,44 +154,64 @@ function wakeWords() {
   const w = (J().wake || 'Jarvis').trim();
   return [w, 'Hey ' + w, 'Hallo ' + w, 'Okay ' + w, 'Hi ' + w];
 }
-export function restartWake() {
+export async function restartWake() {
   if (!isApp) { renderPill(); return; }
+  await refreshEngine();
   if (J().enabled) {
     wakeErr = '';
-    // Empfindlichkeit 0..1 → noetige Sicherheit der Erkennung (hoch empfindlich = weniger streng)
-    const minConf = 0.75 - (J().sens ?? 0.5) * 0.5;
-    invoke('wake_start', { words: wakeWords(), minConf }).catch((e) => { wakeErr = String(e); });
+    if (useAI()) {
+      invoke('wake_stop').catch(() => {});
+      invoke('speech_wake_start', { words: [(J().wake || 'Jarvis').trim()] }).catch((e) => { wakeErr = String(e); renderPill(); });
+    } else {
+      invoke('speech_stop').catch(() => {});
+      // Empfindlichkeit 0..1 → noetige Sicherheit der Erkennung (hoch empfindlich = weniger streng)
+      const minConf = 0.75 - (J().sens ?? 0.5) * 0.5;
+      invoke('wake_start', { words: wakeWords(), minConf }).catch((e) => { wakeErr = String(e); });
+    }
     wakeOn = true;
   } else if (wakeOn) {
-    invoke('wake_stop'); wakeOn = false;
+    invoke('wake_stop').catch(() => {}); invoke('speech_stop').catch(() => {}); wakeOn = false;
   }
   renderPill();
 }
-const resumeWake = () => { if (isApp && J().enabled) invoke('wake_pause', { paused: false }); };
+const resumeWake = () => { if (isApp && J().enabled) micPause(false); };
+
+/** Woerter, die die Erkennung bevorzugt erkennen soll (Aktivierungswort, Spiele, Programme) */
+function hotwords() {
+  const names = [J().wake || 'Jarvis', ...settings.games.map((g) => g.name), ...(settings.shortcuts || []).map((x) => x.name)];
+  return [...new Set(names.map((n) => String(n).replace(/[/\n]/g, ' ').trim()).filter((n) => n && n.length < 40))].slice(0, 80).join('/');
+}
 
 let cancelled = false;
 function cancel() {
   cancelled = true;
-  window.speechSynthesis?.cancel();
+  stopAudio();
   overlay(null);
 }
 
 /** Ein Gespraech: zuhoeren, ausfuehren, antworten. */
-export async function converse({ greet = true } = {}) {
+export async function converse({ greet = true, command = '' } = {}) {
   if (busy) return;
   if (!isApp) { toast('Der Sprachassistent geht nur im Programm'); return; }
   busy = true; cancelled = false; renderPill();
-  if (isApp) invoke('wake_pause', { paused: true });
+  micPause(true);
   try {
     chime(true);
-    overlay('speak', '', '');
-    if (greet) await speak(sir(pick(['Ja, {t}?', 'Zu Diensten, {t}.', 'Ich höre, {t}.', 'Was darf es sein, {t}?'])));
+    let text = (command || '').trim();
+    if (!text) {
+      overlay('speak', '', '');
+      if (greet) await speak(sir(pick(['Ja, {t}?', 'Zu Diensten, {t}.', 'Ich höre, {t}.', 'Was darf es sein, {t}?'])));
+      if (cancelled) return;
+      overlay('listen');
+      try {
+        text = useAI()
+          ? await invoke('speech_listen', { timeoutMs: 8000, hotwords: hotwords() })
+          : await invoke('voice_listen');
+      } catch (e) { return listenError(e); }
+    }
+    text = String(text || '').trim().replace(/[.!?…]+$/, '');
     if (cancelled) return;
-    overlay('listen');
-    let text = '';
-    try { text = (await invoke('voice_listen')).trim().replace(/[.!?]+$/, ''); } catch (e) { return listenError(e); }
-    if (cancelled) return;
-    if (!text) { overlay('speak', '', sir('Ich habe leider nichts verstanden, {t}.')); await speak(sir('Ich habe leider nichts verstanden, {t}.')); return; }
+    if (!text) { const m = sir('Ich habe leider nichts verstanden, {t}.'); overlay('speak', '', m); await speak(m); return; }
     overlay('think', text);
     const answer = (await local(text)) ?? (await ai(text));
     if (cancelled) return;
@@ -200,7 +273,7 @@ async function setVol(fn) {
 }
 
 async function local(raw) {
-  const t = raw.toLowerCase().replace(/[,]/g, '').replace(/^(bitte|hey|jarvis|kannst du|könntest du|würdest du)\s+/g, '').trim();
+  const t = raw.toLowerCase().replace(/[,.!?;:„“"]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(bitte|hey|jarvis|kannst du|könntest du|würdest du)\s+/g, '').trim();
   const ok = () => sir(pick(['Sehr wohl, {t}.', 'Erledigt, {t}.', 'Wird gemacht.', 'Selbstverständlich.']));
   let m;
 
@@ -275,7 +348,7 @@ async function local(raw) {
     if (ctx.page(name)) return ok();
     const label = await ctx.open(name);
     if (label) return sir(pick([`${label} startet, {t}.`, `Ich öffne ${label}.`]));
-    if (!J().apiKey) return `${name} habe ich auf diesem PC nicht gefunden.`;
+    if (!J().apiKey) return `${name.replace(/^./, (c) => c.toUpperCase())} habe ich auf diesem PC nicht gefunden.`;
   }
   return null;
 }
@@ -360,7 +433,8 @@ export function initJarvis(c) {
     };
     pill.oncontextmenu = (e) => { e.preventDefault(); converse({ greet: false }); };
   }
-  listen('wake-word', () => converse());
+  listen('wake-word', (e) => converse({ command: typeof e.payload === 'object' ? e.payload?.command || '' : '' }));
+  listen('speech-error', (e) => { wakeErr = String(e.payload || 'Fehler'); renderPill(); toast('Jarvis: ' + (wakeErr.startsWith('MIC') ? 'Mikrofon nicht verfügbar. Bitte in den Windows-Datenschutz-Einstellungen erlauben.' : wakeErr), true); });
   listen('wake-error', (e) => {
     wakeErr = String(e.payload || 'Fehler');
     renderPill();

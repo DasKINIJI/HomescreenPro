@@ -1,0 +1,9 @@
+Drittanbieter-Komponenten fuer den Sprachassistenten (unveraendert):
+- sherpa-onnx 1.13.8 (C-API-DLL), Apache-2.0, https://github.com/k2-fsa/sherpa-onnx
+  (enthaelt espeak-ng, GPL-3.0, Quellcode: https://github.com/espeak-ng/espeak-ng)
+- ONNX Runtime, MIT, https://github.com/microsoft/onnxruntime
+- espeak-ng-data (Auszug: Deutsch/Englisch), GPL-3.0, https://github.com/espeak-ng/espeak-ng
+- Silero VAD, MIT, https://github.com/snakers4/silero-vad
+Modelle werden erst auf Wunsch von huggingface.co geladen:
+- NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0), umgewandelt von k2-fsa
+- Piper-Stimmen (jeweilige Lizenz siehe Modellkarte auf huggingface.co/csukuangfj)

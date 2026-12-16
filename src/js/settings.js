@@ -1,6 +1,6 @@
 // Einstellungsfenster
 import { icon } from './icons.js';
-import { invoke, isApp } from './api.js';
+import { invoke, isApp, listen } from './api.js';
 import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings, PROFILE_ICONS, exportDesign, parseDesign, applyDesign } from './store.js';
 import * as SP from './spotify.js';
 import { VAL_REGIONS, parseTrackerUrl, riotIdFromClient, loadValorant, syncSteam, trackerUrl } from './data2.js';
@@ -149,6 +149,11 @@ function show(tab) {
       const j = settings.jarvis;
       const err = JV.wakeError();
       html = head('Jarvis & Mikrofon', 'Dein Sprachassistent: Sag „' + esc(j.wake || 'Jarvis') + '“ und gib einen Befehl, zum Beispiel „Wie wird das Wetter?“, „Timer 10 Minuten“, „Nächstes Lied“, „Lauter“ oder „Öffne Discord“.')
+        + `<div class="section-label">KI-Sprachpaket (empfohlen)</div>
+          <div class="sp-pack" id="spPack"><div class="muted">Wird geprüft …</div></div>`
+        + `<div class="section-label">Stimme</div>
+          <div class="help" style="margin-top:0">Natürliche Stimmen laufen direkt auf deinem PC. Einmal laden, dann <b>Auswählen</b>. Mit ▶ hörst du vorher rein (nach dem Laden).</div>
+          <div class="sp-voices" id="spVoices"></div>`
         + `<div class="section-label">Mikrofon</div>`
         + row('Mikrofon', 'Welches Mikrofon Windows (und damit auch Discord, Spiele …) als Standard benutzt.', `<select class="input" id="micDev"><option>Wird geladen …</option></select>`)
         + row('Eingangslautstärke', 'Wenn der Balken beim normalen Sprechen kaum ausschlägt, höher stellen.', `<input type="range" id="micVol" min="0" max="100" step="1" style="width:200px"> <span id="micVolTxt" class="muted"></span>`)
@@ -160,9 +165,9 @@ function show(tab) {
         + row('Sprachassistent an', 'Das Mikrofon wartet auf das Aktivierungswort. Ausschalten geht auch mit einem Klick auf „' + esc(j.wake || 'Jarvis') + '“ unten links in der Seitenleiste.', `<label class="switch"><input type="checkbox" id="jvOn" ${j.enabled ? 'checked' : ''}><span></span></label>`)
         + (err && j.enabled ? `<div class="help warn"><b>Problem:</b> ${esc(err)}<br>Meist hilft: Windows-Einstellungen → Datenschutz → Spracherkennung → „Online-Spracherkennung“ an, und unter Mikrofon „Desktop-Apps den Zugriff erlauben“.</div>` : '')
         + row('Aktivierungswort', 'Ein gut unterscheidbares Wort mit 2–3 Silben klappt am besten.', `<input class="input" id="jvWake" value="${esc(j.wake)}" maxlength="20">`)
-        + row('Empfindlichkeit', 'Höher = reagiert leichter, aber auch öfter aus Versehen.', `<input type="range" id="jvSens" min="0" max="1" step="0.05" value="${j.sens}" style="width:200px">`)
+        + row('Empfindlichkeit', 'Nur für die Windows-Erkennung (ohne KI-Sprachpaket). Höher = reagiert leichter, aber auch öfter aus Versehen.', `<input type="range" id="jvSens" min="0" max="1" step="0.05" value="${j.sens}" style="width:200px">`)
         + row('Anrede', 'Wie Jarvis dich anspricht, z. B. „Sir“, „Chef“ oder leer lassen.', `<input class="input" id="jvTitle" value="${esc(j.title)}" maxlength="20">`)
-        + row('Stimme', 'Windows-Stimmen. Weitere gibt es unter Windows-Einstellungen → Zeit und Sprache → Sprachausgabe.', `<select class="input" id="jvVoice"></select>`)
+        + row('Aktive Stimme', 'Automatisch = Thorsten, wenn geladen, sonst die Windows-Stimme.', `<select class="input" id="jvVoice"></select>`)
         + row('Sprechtempo', '', `<input type="range" id="jvRate" min="0.6" max="1.6" step="0.05" value="${j.rate}" style="width:200px">`)
         + row('Stimmhöhe', '', `<input type="range" id="jvPitch" min="0.5" max="1.5" step="0.05" value="${j.pitch}" style="width:200px">`)
         + row('Signalton', 'Kurzer Ton, wenn Jarvis zuhört.', `<label class="switch"><input type="checkbox" id="jvChime" ${j.chime ? 'checked' : ''}><span></span></label>`)
@@ -479,7 +484,7 @@ function bind(tab) {
       b.disabled = true; b.innerHTML = `${icon('mic')} Sprich jetzt …`; out.hidden = true;
       invoke('wake_pause', { paused: true });
       try {
-        const t = (await invoke('voice_listen')).trim();
+        const t = String(JV.eng.engine && JV.eng.asr ? await invoke('speech_listen', { timeoutMs: 8000 }) : await invoke('voice_listen')).trim();
         out.innerHTML = t ? `Verstanden: <b>„${esc(t)}“</b>` : 'Nichts verstanden. Lauter sprechen oder die Eingangslautstärke erhöhen.';
       } catch (e) {
         const err = String(e);
@@ -499,12 +504,68 @@ function bind(tab) {
     $('#jvChime').onchange = (e) => { j.chime = e.target.checked; saveJ(); };
     const vs = $('#jvVoice');
     const fillVoices = () => {
-      const list = JV.voices();
-      vs.innerHTML = `<option value="">Automatisch (deutsche Stimme)</option>` + list.map((v) => `<option value="${esc(v.name)}" ${v.name === j.voice ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft /, ''))} (${esc(v.lang)})</option>`).join('');
+      const win = JV.voices();
+      const pv = JV.eng.voices.filter((v) => v.installed);
+      vs.innerHTML = `<option value="">Automatisch</option>`
+        + (pv.length ? `<optgroup label="Natürliche Stimmen">${pv.map((v) => `<option value="piper:${v.id}" ${j.voice === 'piper:' + v.id ? 'selected' : ''}>${esc(v.name)} (${esc(v.desc)})</option>`).join('')}</optgroup>` : '')
+        + `<optgroup label="Windows-Stimmen">${win.map((v) => `<option value="${esc(v.name)}" ${v.name === j.voice ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft /, ''))} (${esc(v.lang)})</option>`).join('')}</optgroup>`;
     };
-    fillVoices();
     window.speechSynthesis?.addEventListener?.('voiceschanged', fillVoices, { once: true });
     vs.onchange = () => { j.voice = vs.value; saveJ(); JV.speak(`Guten Tag${j.title ? ', ' + j.title : ''}. So klinge ich jetzt.`); };
+    // KI-Sprachpaket und Stimmen
+    const pack = $('#spPack'), vbox = $('#spVoices');
+    let dl = null;
+    const mb = (b) => (b / 1e6).toFixed(0) + ' MB';
+    const renderPack = () => {
+      const e = JV.eng;
+      if (!e.engine) { pack.innerHTML = `<div class="help warn" style="margin:0"><b>Sprach-Engine nicht verfügbar:</b> ${esc(e.error || 'unbekannt')}. Bitte das Programm neu installieren.</div>`; }
+      else if (dl?.what === 'asr') { pack.innerHTML = `<div class="sp-row"><div class="txt"><b>Wird geladen … ${mb(dl.done)} von ${mb(dl.total)}</b><div class="sp-bar"><i style="width:${dl.total ? (dl.done / dl.total) * 100 : 0}%"></i></div></div><button class="btn small" id="spCancel">Abbrechen</button></div>`; }
+      else if (e.asr) { pack.innerHTML = `<div class="sp-row"><div class="txt"><b>${icon('check')} Installiert</b><small>Spracherkennung: NVIDIA Parakeet (lokal, versteht Deutsch sehr gut). Das Aktivierungswort darf direkt vor dem Befehl stehen: „${esc(j.wake || 'Jarvis')}, öffne Elden Ring“.</small></div><button class="btn small" id="spDel" title="Sprachpaket löschen">${icon('trash')}</button></div>`; }
+      else { pack.innerHTML = `<div class="sp-row"><div class="txt"><b>Viel bessere Spracherkennung</b><small>Ein KI-Modell versteht dich direkt auf dem PC, auch „${esc(j.wake || 'Jarvis')}, öffne Elden Ring“ in einem Satz. Einmalig ca. ${(e.asrMb || 671) + 114} MB inklusive der Stimme „Thorsten“, braucht beim Zuhören etwa 1 GB Arbeitsspeicher. Ohne Paket nutzt Jarvis die Windows-Erkennung.</small></div><button class="btn primary" id="spGet">${icon('download')} Laden</button></div>`; }
+      vbox.innerHTML = (e.voices || []).map((v) => {
+        const busy = dl?.what === 'voice:' + v.id;
+        const sel = j.voice === 'piper:' + v.id || (!j.voice && JV.piperVoice() === v.id);
+        return `<div class="sp-voice ${sel ? 'sel' : ''}"><div class="txt"><b>${esc(v.name)}</b><small>${esc(v.desc)} · ${v.mb} MB</small>
+          ${busy ? `<div class="sp-bar"><i style="width:${dl.total ? (dl.done / dl.total) * 100 : 0}%"></i></div>` : ''}</div>
+          ${v.installed ? `<button class="icon-btn" data-vplay="${v.id}" title="Probehören">${icon('play')}</button>
+            <button class="btn small ${sel ? 'primary' : ''}" data-vuse="${v.id}">${sel ? 'Aktiv' : 'Auswählen'}</button>
+            <button class="icon-btn" data-vdl="${v.id}" title="Löschen">${icon('trash')}</button>`
+            : `<button class="btn small" data-vget="${v.id}" ${dl || !e.engine ? 'disabled' : ''}>${icon('download')} Laden</button>`}</div>`;
+      }).join('');
+      fillVoices();
+      const q = (sel) => content.querySelector(sel);
+      if (q('#spGet')) q('#spGet').onclick = () => get('asr');
+      if (q('#spCancel')) q('#spCancel').onclick = () => invoke('speech_download_cancel');
+      if (q('#spDel')) q('#spDel').onclick = async () => { await invoke('speech_delete', { what: 'asr' }); await JV.restartWake(); renderPack(); toast('Sprachpaket gelöscht'); };
+      vbox.querySelectorAll('[data-vget]').forEach((b) => (b.onclick = () => get('voice:' + b.dataset.vget)));
+      vbox.querySelectorAll('[data-vplay]').forEach((b) => (b.onclick = () => JV.speak(`Guten Abend${j.title ? ', ' + j.title : ''}. Alle Systeme laufen. Womit kann ich dienen?`, b.dataset.vplay)));
+      vbox.querySelectorAll('[data-vuse]').forEach((b) => (b.onclick = () => { j.voice = 'piper:' + b.dataset.vuse; saveJ(); renderPack(); JV.speak(`Sehr gern${j.title ? ', ' + j.title : ''}. Ab jetzt spreche ich so.`); }));
+      vbox.querySelectorAll('[data-vdl]').forEach((b) => (b.onclick = async () => { await invoke('speech_delete', { what: 'voice:' + b.dataset.vdl }); if (j.voice === 'piper:' + b.dataset.vdl) { j.voice = ''; saveJ(); } await JV.refreshEngine(); renderPack(); }));
+    };
+    const get = async (what) => {
+      let next = null;
+      dl = { what, done: 0, total: 0 }; renderPack();
+      try {
+        await invoke('speech_download', { what });
+        await JV.refreshEngine();
+        if (what.startsWith('voice:') && !j.voice) { /* Automatisch nimmt die neue Stimme */ }
+        toast(what === 'asr' ? 'Sprachpaket installiert! Jarvis versteht dich jetzt viel besser.' : 'Stimme geladen');
+        if (what === 'asr' && j.enabled) JV.restartWake();
+        if (what === 'asr' && !JV.eng.voices.some((v) => v.installed)) next = 'voice:thorsten-high';
+        if (what.startsWith('voice:')) JV.speak(`Hallo${j.title ? ', ' + j.title : ''}. So klinge ich.`, what.slice(6));
+      } catch (e) {
+        if (!String(e).includes('CANCELLED')) toast('Download fehlgeschlagen: ' + e, true);
+      } finally { dl = null; if (content.contains(pack)) renderPack(); }
+      if (next) get(next);
+    };
+    if (!window.__spDlListen) {
+      window.__spDlListen = true;
+      listen('speech-dl', (ev) => { window.__spDl = ev.payload; window.dispatchEvent(new Event('speech-dl')); });
+    }
+    const onDl = () => { if (!content.contains(pack)) return window.removeEventListener('speech-dl', onDl); if (dl && window.__spDl?.what === dl.what) { dl = { ...window.__spDl }; renderPack(); } };
+    window.addEventListener('speech-dl', onDl);
+    renderPack();
+    JV.refreshEngine().then(() => { if (content.contains(pack)) renderPack(); });
     $('#jvSay').onclick = () => JV.speak(`Alle Systeme bereit${j.title ? ', ' + j.title : ''}. Womit kann ich dienen?`);
     $('#jvTalk').onclick = () => { close(); JV.converse({ greet: false }); };
     $('#jvKey').onchange = (e) => { j.apiKey = e.target.value.trim(); saveJ(); toast(j.apiKey ? 'Schlüssel gespeichert' : 'Schlüssel entfernt'); };

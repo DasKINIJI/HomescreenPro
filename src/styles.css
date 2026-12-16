@@ -810,3 +810,13 @@ body.focus-mode .hero .pill { box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .5);
 .mic-meter i.hot { background: linear-gradient(90deg, var(--good), var(--warn), var(--bad)); }
 .help.warn { border-color: rgba(248, 113, 113, .4); }
 .muted { color: var(--muted); font-size: 12px; }
+.sp-row, .sp-voice { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.sp-row .txt, .sp-voice .txt { flex: 1; min-width: 0; }
+.sp-row .txt b { display: flex; align-items: center; gap: 6px; font-size: 13.5px; }
+.sp-row .txt b .i { color: var(--good); }
+.sp-row small, .sp-voice small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; line-height: 1.5; }
+.sp-bar { height: 6px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 8px; }
+.sp-bar i { display: block; height: 100%; background: var(--accent); transition: width .25s; }
+.sp-voices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.sp-voice { padding: 10px 12px; }
+.sp-voice.sel { border-color: rgba(var(--accent-rgb), .55); background: rgba(var(--accent-rgb), .06); }

@@ -102,6 +102,8 @@ Befehle, die immer gehen (ohne Internet-KI):
 - „Öffne Discord“, „Starte League of Legends“, „Zeig Statistik“, „Profil Arbeit“, „Fokus an“
 - „Suche nach …“ (Google), „Geh schlafen“ (schaltet Jarvis aus)
 
+**Neu in 1.2.5: KI-Sprachpaket (sehr empfohlen).** Einstellungen → „Jarvis & Mikrofon“ → **„Laden“** (einmalig ca. 785 MB). Danach versteht Jarvis dich viel besser, direkt auf deinem PC und ohne Internet. Du kannst Aktivierungswort und Befehl in einem Satz sagen: „Jarvis, öffne Elden Ring“. Spiele werden auch gefunden, wenn der Name nicht ganz genau stimmt. Darunter kannst du natürliche Stimmen laden, probehören und auswählen (Thorsten, Miro, Karlsson, Dii, Kerstin, Ramona).
+
 **Einstellungen → „Jarvis & Mikrofon“:** Mikrofon auswählen, Eingangslautstärke, Pegelanzeige, Spracherkennung testen, Aktivierungswort, Empfindlichkeit, Anrede („Sir“), Windows-Stimme, Tempo und Tonhöhe.
 
 **Schlaue Antworten (freiwillig):** Mit einem Claude-API-Schlüssel (console.anthropic.com, kostet pro Frage meist unter einem Cent) beantwortet Jarvis auch freie Fragen.

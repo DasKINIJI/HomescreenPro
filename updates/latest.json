@@ -1,11 +1,11 @@
 {
-  "version": "1.2.4",
-  "notes": "Jarvis-Sprachassistent mit Aktivierungswort, Mikrofon-Einstellungen, mehr Sicherheit (Content Security Policy).",
-  "pub_date": "2026-12-16T22:25:13Z",
+  "version": "1.2.5",
+  "notes": "Jarvis: neue KI-Spracherkennung (lokal), nat\u00fcrliche Stimmen, Aktivierungswort und Befehl in einem Satz, Spiele werden unscharf gefunden.",
+  "pub_date": "2026-12-16T22:43:53Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUZpM0wwdTNkSW54a01OMjYrSEpUNk5mTGZWbU1TTllZUG9BSGpBQllTamFrY0dvbFljOGcwdXFGUCszQVVnRnhiN3plMWcrYnJGQ2N2UDg2WWhhQndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDU5OTAwCWZpbGU6SG9tZXNjcmVlbl8xLjIuNF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjQKVHBWWkxOaHMzSzBTbXBrWGxsM1Zxb3NYZ281Y1BFS2FwemdJRnIyM0RvN3p0bDVHZFZtckpVVWgzWHlRRm50R0dkSFYwWEEyZk9vNWo1cFVLR3ptQnc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.4_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUo1KzB5QTZvUzl5eW1Sc1ZnZDhrNHEwR3Y1Zk0zM3JPdlMySEFYU002TG9uTmMreTJ6cjliQi9ZeXcxMTBrUVBBMnR1RGJzejgwbWZJaVJ5Z3JzbVE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDYxMDIzCWZpbGU6SG9tZXNjcmVlbl8xLjIuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjUKdjN0eFhMN0M3RGVqTjA2cHVhdVFuUmhzWnNoNFhWcTJuYU02aWRoT0xUeUN0L1dSaE5qclFONlUrUUVwaU9vYkRaSjhVYjhwaGN5YlJxQndNT3R5QWc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.5_x64-setup.exe"
     }
   }
 }

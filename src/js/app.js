@@ -537,13 +537,27 @@ function init() {
   $('#micBtn').onclick = voice;
   initJarvis({
     open: async (name) => {
-      const q = name.toLowerCase();
-      const g = settings.games.find((x) => x.name.toLowerCase() === q) || settings.games.find((x) => x.name.toLowerCase().includes(q) || q.includes(x.name.toLowerCase()));
-      if (g) { await invoke('launch', { target: g.target, args: g.args || '' }); return g.name; }
-      const apps = window.__apps || [];
-      const a = apps.find((x) => x.name.toLowerCase() === q) || apps.find((x) => x.name.toLowerCase().startsWith(q)) || apps.find((x) => x.name.toLowerCase().includes(q));
-      if (a) { await invoke('launch', { target: a.path, args: '' }); return a.name; }
-      if (looksLikeUrl(q.replace(/\s+punkt\s+/g, '.'))) { const u = q.replace(/\s+punkt\s+/g, '.'); await invoke('launch', { target: 'https://' + u.replace(/^https?:\/\//, ''), args: '' }); return u; }
+      // Unscharf suchen: "Eldenring" findet "ELDEN RING", "League" findet "League of Legends"
+      const N = (x) => String(x).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
+      const lev = (a, b) => { const d = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
+      const q = N(name.replace(/^(das spiel|spiel|programm|app|die app|das programm)\s+/i, '').replace(/\s+(spiel|starten|öffnen|bitte)$/i, ''));
+      if (!q) return null;
+      const score = (n) => { const x = N(n); if (!x) return 0; if (x === q) return 100; if (x.startsWith(q) || q.startsWith(x)) return 85 - Math.abs(x.length - q.length) / 10; if (x.includes(q)) return 70; const d = lev(x, q); const r = 1 - d / Math.max(x.length, q.length); return r >= 0.7 ? 60 * r : 0; };
+      const cands = [
+        ...settings.games.map((g) => ({ name: g.name, run: () => invoke('launch', { target: g.target, args: g.args || '' }), bonus: 3 })),
+        ...(settings.shortcuts || []).map((x) => ({ name: x.name, run: () => invoke('launch', { target: x.target, args: '' }), bonus: 2 })),
+        ...(window.__apps || []).map((a) => ({ name: a.name, run: () => invoke('launch', { target: a.path, args: '' }), bonus: 0 })),
+      ];
+      let best = null, bs = 0;
+      for (const c of cands) { const sc = score(c.name); if (sc && sc + c.bonus > bs) { bs = sc + c.bonus; best = c; } }
+      if (!best || bs < 55) {
+        // Steam-Bibliothek direkt fragen (auch Spiele, die nicht als Kachel angelegt sind)
+        const lib = await invoke('steam_library', { dir: settings.steam?.dir || null }).catch(() => []);
+        for (const g of lib || []) { const sc = score(g.name); if (sc > bs) { bs = sc; best = { name: g.name, run: () => invoke('launch', { target: `steam://rungameid/${g.appid}`, args: '' }) }; } }
+      }
+      if (best && bs >= 55) { await best.run(); if (settings.games.some((g) => g.name === best.name) && isApp) setTimeout(() => invoke('hide_window'), 1500); return best.name; }
+      const u = name.toLowerCase().replace(/\s+punkt\s+/g, '.').replace(/\s+/g, '');
+      if (looksLikeUrl(u)) { await invoke('launch', { target: 'https://' + u.replace(/^https?:\/\//, ''), args: '' }); return u; }
       return null;
     },
     profile: (name) => {

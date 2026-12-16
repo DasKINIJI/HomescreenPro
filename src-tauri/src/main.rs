@@ -9,6 +9,8 @@ mod media;
 mod more;
 mod sys;
 mod voice;
+mod sherpa_ffi;
+mod speech;
 
 use std::sync::Mutex;
 
@@ -352,6 +354,60 @@ fn wake_stop() {
 #[tauri::command]
 fn wake_pause(paused: bool) {
     voice::wake_pause(paused);
+}
+
+// ---------------------------------------------------------------- Lokale Sprach-KI (Jarvis)
+#[tauri::command]
+async fn speech_status() -> speech::Status {
+    tauri::async_runtime::spawn_blocking(speech::status).await.unwrap()
+}
+#[tauri::command]
+async fn speech_download(app: AppHandle, what: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let w = what.clone();
+        speech::download(&what, |done, total| {
+            let _ = app.emit("speech-dl", serde_json::json!({ "what": w, "done": done, "total": total }));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn speech_download_cancel() {
+    speech::download_cancel();
+}
+#[tauri::command]
+async fn speech_delete(what: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || speech::delete(&what)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn speech_wake_start(app: AppHandle, words: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        speech::wake_start(words, move |text, command| {
+            let _ = app.emit("wake-word", serde_json::json!({ "text": text, "command": command }));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn speech_stop() {
+    speech::stop_listening();
+}
+#[tauri::command]
+fn speech_pause(paused: bool) {
+    speech::pause(paused);
+}
+#[tauri::command]
+async fn speech_listen(timeout_ms: u64, hotwords: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || speech::listen_command(std::time::Duration::from_millis(timeout_ms.clamp(1000, 30000)), &hotwords.unwrap_or_default()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn speech_tts(text: String, voice: String, speed: f32) -> Result<tauri::ipc::Response, String> {
+    let wav = tauri::async_runtime::spawn_blocking(move || speech::speak(&text, &voice, speed)).await.map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(wav))
 }
 
 /// Zeigt eine Datei im Explorer an (markiert).
@@ -712,6 +768,14 @@ fn main() {
             pending_update: Mutex::new(None),
         })
         .setup(|app| {
+            // Lokale Sprach-KI (Jarvis): Bibliothek aus dem Programmordner, Modelle im Benutzerordner
+            if let (Ok(res), Ok(data)) = (app.path().resource_dir(), app.path().app_local_data_dir()) {
+                speech::init(res.join("speech"), data.join("models"));
+            }
+            let eh = app.handle().clone();
+            speech::set_error_handler(move |e| {
+                let _ = eh.emit("speech-error", e);
+            });
             // Symbol unten rechts in der Taskleiste (neben der Uhr)
             let show = MenuItem::with_id(app, "toggle", "Anzeigen / Verstecken", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "Einstellungen", true, None::<&str>)?;
@@ -798,6 +862,15 @@ fn main() {
             wake_start,
             wake_stop,
             wake_pause,
+            speech_status,
+            speech_download,
+            speech_download_cancel,
+            speech_delete,
+            speech_wake_start,
+            speech_stop,
+            speech_pause,
+            speech_listen,
+            speech_tts,
             reveal_file,
             http_request,
             pkce_pair,

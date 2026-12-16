@@ -64,6 +64,14 @@ function mock(cmd, args) {
     case 'net_stats': return { down: 2.4e6 * Math.random(), up: 3e5 * Math.random(), total_down: 8e9, total_up: 1e9 };
     case 'ping': return 14 + Math.random() * 8;
     case 'temps': return { cpu: 52 + Math.random() * 4, gpu: 61 + Math.random() * 3, gpu_name: 'NVIDIA GeForce RTX 4070' };
+    case 'speech_status': return { engine: true, engine_error: '', asr: !!window.__mockAsr, asr_mb: 671, listening: false, voices: [
+      { id: 'thorsten-high', name: 'Thorsten', desc: 'männlich, sehr natürlich (empfohlen)', mb: 113, installed: true },
+      { id: 'miro-high', name: 'Miro', desc: 'männlich, ruhig', mb: 63, installed: false },
+      { id: 'karlsson-low', name: 'Karlsson', desc: 'männlich, tief', mb: 63, installed: false },
+      { id: 'dii-high', name: 'Dii', desc: 'weiblich, klar', mb: 63, installed: false },
+      { id: 'kerstin-low', name: 'Kerstin', desc: 'weiblich', mb: 63, installed: false },
+      { id: 'ramona-low', name: 'Ramona', desc: 'weiblich', mb: 63, installed: false }] };
+    case 'speech_wake_start': case 'speech_stop': case 'speech_pause': case 'speech_download_cancel': case 'speech_delete': case 'speech_download': return null;
     case 'mic_state': return { volume: 0.7, muted: false, devices: [{ id: 'm1', name: 'Mikrofon (HyperX Cloud II)', default: true }, { id: 'm2', name: 'Mikrofonarray (Realtek)', default: false }] };
     case 'mic_level': return Math.abs(Math.sin(Date.now() / 300)) * 0.4 * Math.random();
     case 'set_mic_volume': case 'set_mic_device': return true;
@@ -74,7 +82,7 @@ function mock(cmd, args) {
     case 'app_version': return '1.1.0';
     case 'check_update': return null;
     case 'process_running': return args.names.map((n) => /discord|steam/i.test(n));
-    case 'steam_library': return [{ appid: '730', name: 'Counter-Strike 2', exes: ['cs2.exe'] }, { appid: '1172470', name: 'Apex Legends', exes: ['r5apex.exe'] }, { appid: '252490', name: 'Rust', exes: ['RustClient.exe'] }];
+    case 'steam_library': return [{ appid: '730', name: 'Counter-Strike 2', exes: ['cs2.exe'] }, { appid: '1172470', name: 'Apex Legends', exes: ['r5apex.exe'] }, { appid: '252490', name: 'Rust', exes: ['RustClient.exe'] }, { appid: '1245620', name: 'ELDEN RING', exes: ['eldenring.exe'] }];
     case 'list_media': return Array.from({ length: 7 }, (_, i) => ({ path: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='320' height='180'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='hsl(${i * 47},70%,45%)'/><stop offset='1' stop-color='hsl(${i * 47 + 60},70%,25%)'/></linearGradient></defs><rect width='320' height='180' fill='url(#g)'/></svg>`)}`, name: `Screenshot ${i + 1}.png`, modified: Date.now() - i * 3.6e6, video: false, size: 2.1e6 }));
     case 'start_apps': return [{ name: 'Spotify', path: 'spotify.lnk' }, { name: 'OBS Studio', path: 'obs.lnk' }];
     case 'search_files': return [{ name: 'Hausaufgaben.docx', path: 'C:/x', dir: false }];

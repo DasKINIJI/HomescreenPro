@@ -247,7 +247,7 @@ function show(tab) {
         + `<div class="help"><b>Einmalig einrichten (ca. 3 Minuten):</b><br>
             1. Öffne <code>developer.spotify.com/dashboard</code> und melde dich mit deinem Spotify-Konto an.<br>
             2. <b>„Create app“</b> klicken. Name z. B. „Homescreen“, Beschreibung egal.<br>
-            3. Bei <b>Redirect URIs</b> genau das eintragen: <code>${SP.REDIRECT}</code> und auf <b>Add</b> klicken.<br>
+            3. Bei <b>Redirect URIs</b> genau das eintragen: <code>${SP.REDIRECT}</code> und auf <b>Add</b> klicken. Am besten auch noch <code>${SP.REDIRECTS[1]}</code> und <code>${SP.REDIRECTS[2]}</code> (Ersatz, falls ein anderes Programm den ersten Anschluss belegt).<br>
             4. Bei „Which API/SDKs are you planning to use?“ <b>Web API</b> anhaken, Bedingungen akzeptieren, <b>Save</b>.<br>
             5. In der App auf <b>Settings</b> → die <b>Client ID</b> kopieren und oben einfügen → „Spotify verbinden“.<br>
             <b>Wichtig:</b> Spotify verlangt dafür seit 2026 ein <b>Premium-Konto</b>. Deine Freunde machen sich am besten jeweils ihre eigene App, oder du trägst sie in deiner App unter <b>User Management</b> ein (max. 5 Personen).</div>
@@ -508,7 +508,14 @@ function bind(tab) {
       if (!isApp) return toast('Nur im Programm verfügbar');
       on.disabled = true; on.textContent = 'Bitte im Browser anmelden …';
       try { await SP.connect(); toast('Spotify ist verbunden!'); window.dispatchEvent(new Event('spotify-changed')); }
-      catch (e) { toast(String(e.message || e).includes('TIMEOUT') ? 'Anmeldung hat zu lange gedauert, bitte nochmal' : 'Verbinden fehlgeschlagen: ' + (e.message || e), true); }
+      catch (e) {
+        const m = String(e.message || e);
+        toast(m.includes('TIMEOUT') ? 'Anmeldung hat zu lange gedauert, bitte nochmal'
+          : m.includes('CANCELLED') ? 'Alter Anmeldeversuch beendet'
+          : m.includes('PORT_BUSY') ? 'Die Anschlüsse 8898 bis 8900 sind von einem anderen Programm belegt. PC neu starten und nochmal versuchen.'
+          : /redirect|INVALID_CLIENT/i.test(m) ? 'Spotify kennt diese Rückleitungs-Adresse nicht. Bitte alle drei Redirect URIs aus der Anleitung in deiner Spotify-App eintragen.'
+          : 'Verbinden fehlgeschlagen: ' + m, true);
+      }
       show('discord');
     };
     const off = $('#spOff');

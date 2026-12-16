@@ -7,6 +7,7 @@ import { settings } from './store.js';
 
 const TKEY = 'homescreen.spotify.token.v1';
 export const REDIRECT = 'http://127.0.0.1:8898/callback';
+export const REDIRECTS = [8898, 8899, 8900].map((p) => `http://127.0.0.1:${p}/callback`);
 const SCOPES = 'playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state';
 
 let tok = JSON.parse(localStorage.getItem(TKEY) || 'null');
@@ -35,14 +36,15 @@ export async function connect() {
   const [verifier, challenge] = await invoke('pkce_pair');
   const state = Math.random().toString(36).slice(2);
   const url = 'https://accounts.spotify.com/authorize?' + form({
-    client_id: id, response_type: 'code', redirect_uri: REDIRECT, scope: SCOPES,
+    client_id: id, response_type: 'code', redirect_uri: 'http://127.0.0.1:__PORT__/callback', scope: SCOPES,
     code_challenge_method: 'S256', code_challenge: challenge, state,
-  });
-  const path = await invoke('oauth_wait', { authUrl: url });
+  }).replace(encodeURIComponent('__PORT__'), '__PORT__');
+  const [path, port] = await invoke('oauth_wait', { authUrl: url });
+  const redirect = `http://127.0.0.1:${port}/callback`;
   const q = new URLSearchParams(path.split('?')[1] || '');
   if (q.get('error')) throw new Error(q.get('error') === 'access_denied' ? 'Anmeldung abgelehnt' : q.get('error'));
   if (q.get('state') !== state || !q.get('code')) throw new Error('Anmeldung fehlgeschlagen');
-  await tokenRequest({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: REDIRECT, client_id: id, code_verifier: verifier });
+  await tokenRequest({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: redirect, client_id: id, code_verifier: verifier });
 }
 
 async function access() {

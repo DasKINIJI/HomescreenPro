@@ -381,17 +381,42 @@ fn pkce_pair() -> Result<(String, String), String> {
     Ok((verifier, challenge))
 }
 
+/// Zaehler fuer Anmeldeversuche: ein neuer Versuch beendet einen alten, der noch wartet.
+static OAUTH_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const OAUTH_PORTS: [u16; 3] = [8898, 8899, 8900];
+
 /// Oeffnet die Spotify-Anmeldung im Browser und wartet (max. 3 Minuten) auf die Rueckleitung
-/// an http://127.0.0.1:8898/callback. Gibt die Adresszeile (mit ?code=...) zurueck.
+/// an http://127.0.0.1:PORT/callback. In `auth_url` steht __PORT__ fuer den Anschluss.
+/// Gibt (Adresszeile mit ?code=..., Anschluss) zurueck.
 #[tauri::command]
-async fn oauth_wait(auth_url: String) -> Result<String, String> {
+async fn oauth_wait(auth_url: String) -> Result<(String, u16), String> {
+    use std::sync::atomic::Ordering;
+    let my = OAUTH_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:8898").map_err(|e| format!("Port 8898 belegt: {e}"))?;
+        // Einen eventuell noch wartenden alten Versuch kurz Zeit geben, den Anschluss freizugeben
+        let mut bound = None;
+        for _ in 0..15 {
+            for p in OAUTH_PORTS {
+                if let Ok(l) = std::net::TcpListener::bind(("127.0.0.1", p)) {
+                    bound = Some((l, p));
+                    break;
+                }
+            }
+            if bound.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let (listener, port) = bound.ok_or_else(|| "PORT_BUSY".to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        tauri_plugin_opener::open_url(&auth_url, None::<&str>).map_err(|e| e.to_string())?;
+        let url = auth_url.replace("__PORT__", &port.to_string());
+        tauri_plugin_opener::open_url(&url, None::<&str>).map_err(|e| e.to_string())?;
         let start = std::time::Instant::now();
         loop {
+            if OAUTH_GEN.load(Ordering::SeqCst) != my {
+                return Err("CANCELLED".into());
+            }
             if start.elapsed().as_secs() > 180 {
                 return Err("TIMEOUT".into());
             }
@@ -416,7 +441,7 @@ async fn oauth_wait(auth_url: String) -> Result<String, String> {
                     let _ = stream.write_all(
                         format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", html.len(), html).as_bytes(),
                     );
-                    return Ok(path);
+                    return Ok((path, port));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(200));

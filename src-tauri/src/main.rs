@@ -1,0 +1,280 @@
+// Homescreen: Vollbild-Dashboard fuer Windows.
+// Dieses Programm startet ein Fenster mit der Web-Oberflaeche aus dem Ordner "src"
+// und stellt ihr ein paar Windows-Funktionen zur Verfuegung (Systemauslastung,
+// Musiksteuerung, Spiele starten, Autostart, Tastenkuerzel).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod media;
+mod sys;
+
+use std::sync::Mutex;
+
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+struct AppState {
+    monitor: Mutex<sys::Monitor>,
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let visible = w.is_visible().unwrap_or(false);
+        let minimized = w.is_minimized().unwrap_or(false);
+        let focused = w.is_focused().unwrap_or(false);
+        if visible && !minimized && focused {
+            let _ = w.hide();
+        } else {
+            show_main(app);
+        }
+    }
+}
+
+// ---------- Befehle, die die Oberflaeche aufrufen kann ----------
+
+#[tauri::command]
+fn system_stats(state: State<AppState>) -> sys::Stats {
+    state.monitor.lock().unwrap().stats()
+}
+
+#[tauri::command]
+fn process_running(state: State<AppState>, names: Vec<String>) -> Vec<bool> {
+    state.monitor.lock().unwrap().running(&names)
+}
+
+#[tauri::command]
+async fn media_info() -> Option<media::MediaInfo> {
+    tauri::async_runtime::spawn_blocking(media::info)
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tauri::command]
+async fn media_control(action: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || media::control(&action))
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn fetch_text(url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err("Nur http(s)-Adressen sind erlaubt".to_string());
+        }
+        let mut resp = ureq::get(&url)
+            .header("User-Agent", "Homescreen/1.0")
+            .call()
+            .map_err(|e| e.to_string())?;
+        resp.body_mut()
+            .with_config()
+            .limit(20 * 1024 * 1024)
+            .read_to_string()
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Startet ein Spiel oder Programm. `target` darf ein Pfad zu einer .exe,
+/// eine Verknuepfung (.lnk/.url) oder ein Link wie steam://rungameid/730 sein.
+#[tauri::command]
+fn launch(target: String, args: Option<String>) -> Result<(), String> {
+    let target = target.trim().trim_matches('"').to_string();
+    if target.is_empty() {
+        return Err("Kein Ziel angegeben".into());
+    }
+    let args = args.unwrap_or_default();
+    // Links wie steam://..., spotify: oder https://... (aber nicht C:\...)
+    let is_url = target
+        .split_once(':')
+        .map(|(scheme, _)| {
+            scheme.len() > 1
+                && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        })
+        .unwrap_or(false);
+    let is_exe = target.to_lowercase().ends_with(".exe");
+    if is_exe {
+        let path = std::path::Path::new(&target);
+        let mut cmd = std::process::Command::new(path);
+        cmd.args(split_args(&args));
+        if let Some(dir) = path.parent() {
+            cmd.current_dir(dir);
+        }
+        cmd.spawn().map(|_| ()).map_err(|e| format!("Start fehlgeschlagen: {e}"))
+    } else if is_url {
+        tauri_plugin_opener::open_url(&target, None::<&str>).map_err(|e| e.to_string())
+    } else {
+        tauri_plugin_opener::open_path(&target, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
+fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in s.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ' ' if !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let al = app.autolaunch();
+    if enabled {
+        al.enable().map_err(|e| e.to_string())?;
+    } else {
+        al.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(al.is_enabled().unwrap_or(false))
+}
+
+#[tauri::command]
+fn set_shortcut(app: AppHandle, accelerator: String) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    if accelerator.trim().is_empty() {
+        return Ok(());
+    }
+    let sc: Shortcut = accelerator
+        .parse()
+        .map_err(|e| format!("Ungueltiges Tastenkuerzel: {e}"))?;
+    gs.register(sc).map_err(|e| format!("Tastenkuerzel belegt oder ungueltig: {e}"))
+}
+
+#[tauri::command]
+fn set_fullscreen(app: AppHandle, fullscreen: bool) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_fullscreen(fullscreen);
+        if !fullscreen {
+            let _ = w.set_decorations(true);
+            let _ = w.maximize();
+        } else {
+            let _ = w.set_decorations(false);
+        }
+    }
+}
+
+#[tauri::command]
+fn hide_window(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_main(app);
+                    }
+                })
+                .build(),
+        )
+        .manage(AppState {
+            monitor: Mutex::new(sys::Monitor::new()),
+        })
+        .setup(|app| {
+            // Symbol unten rechts in der Taskleiste (neben der Uhr)
+            let show = MenuItem::with_id(app, "toggle", "Anzeigen / Verstecken", true, None::<&str>)?;
+            let settings = MenuItem::with_id(app, "settings", "Einstellungen", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
+            TrayIconBuilder::with_id("tray")
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("Homescreen")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "toggle" => toggle_main(app),
+                    "settings" => {
+                        show_main(app);
+                        let _ = app.emit("open-settings", ());
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        toggle_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            // Standard-Tastenkuerzel, bis die Oberflaeche das gespeicherte setzt
+            let _ = app.global_shortcut().register("Ctrl+Alt+H");
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Schliessen versteckt das Fenster nur (Beenden geht ueber das Tray-Menue)
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            system_stats,
+            process_running,
+            media_info,
+            media_control,
+            fetch_text,
+            launch,
+            get_autostart,
+            set_autostart,
+            set_shortcut,
+            set_fullscreen,
+            hide_window,
+            quit_app
+        ])
+        .run(tauri::generate_context!())
+        .expect("Homescreen konnte nicht gestartet werden");
+}

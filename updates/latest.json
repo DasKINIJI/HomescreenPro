@@ -1,0 +1,11 @@
+{
+  "version": "1.1.0",
+  "notes": "7 neue Widgets, Temperaturen, eigener Hintergrund, automatische Updates",
+  "pub_date": "2026-12-16T17:50:00Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUFIOFluNDhKR0cvcVYxSUxscG52bmNxZ1VaYzc2bEpHMzNwa3ozY2pvT3A0U2NyMXNuK3E1a0U1OUFTNnVUNlBJM2wrSjNaL0QyTzN2TmRkR1dGN1FrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDQyNTcxCWZpbGU6SG9tZXNjcmVlbl8xLjEuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjAKZWRuUjRsMllGV2JpYlh4eHVZY2RoY2hQZ2lsR2M3KzAyV1RRdnBuN2x0a1A3V3RmYUVET0hLTmNhRTR2SHdvUDdYeFdOL1RLNFcrczVYZy8rY0JNRHc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.1.0_x64-setup.exe"
+    }
+  }
+}

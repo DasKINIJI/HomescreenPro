@@ -1,6 +1,6 @@
 // Alle Widgets. Jedes Widget hat eine "mount"-Funktion, die seinen Inhalt in eine Karte zeichnet.
 import { icon } from './icons.js';
-import { invoke } from './api.js';
+import { invoke, isApp } from './api.js';
 import { settings, saveSettings, notes, saveNotes, events, saveEvents, uid } from './store.js';
 import { state, on, mediaControl, eventsOn, dayKey, pad } from './data.js';
 import { toast, openSettings } from './ui.js';
@@ -324,6 +324,8 @@ export const WIDGET_IMPL = {
           try {
             await invoke('launch', { target: g.target, args: g.args || '' });
             toast(`${g.name} wird gestartet …`);
+            // Homescreen ausblenden, damit er dem Spiel nicht im Weg ist
+            if (isApp) setTimeout(() => invoke('hide_window'), 800);
           } catch (e) {
             toast(`${g.name} konnte nicht gestartet werden. Pfad in den Einstellungen prüfen.`, true);
           }

@@ -1,7 +1,7 @@
 // Systemauslastung: CPU und RAM ueber "sysinfo", GPU ueber die Windows-Leistungsindikatoren
 // (dieselbe Quelle wie im Task-Manager).
 use serde::Serialize;
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
 #[derive(Serialize)]
 pub struct Stats {
@@ -61,18 +61,11 @@ impl Monitor {
     }
 
     /// Prueft, ob Programme mit diesen Namen laufen (z. B. "Discord.exe").
+    /// Wichtig: Es werden nur die Namen aus der Windows-Prozessliste gelesen.
+    /// Kein anderes Programm wird geoeffnet oder ausgelesen, damit Anti-Cheat-Systeme
+    /// (z. B. Riot Vanguard bei League of Legends) nicht reagieren.
     pub fn running(&mut self, names: &[String]) -> Vec<bool> {
-        self.sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing(),
-        );
-        let procs: Vec<String> = self
-            .sys
-            .processes()
-            .values()
-            .map(|p| p.name().to_string_lossy().to_lowercase())
-            .collect();
+        let procs = process_names();
         names
             .iter()
             .map(|n| {
@@ -82,6 +75,38 @@ impl Monitor {
             })
             .collect()
     }
+}
+
+#[cfg(windows)]
+fn process_names() -> Vec<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                out.push(String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase());
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn process_names() -> Vec<String> {
+    Vec::new()
 }
 
 #[cfg(windows)]

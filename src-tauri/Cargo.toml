@@ -1,6 +1,6 @@
 [package]
 name = "homescreen"
-version = "1.0.0"
+version = "1.0.1"
 description = "Homescreen - Dashboard fuer Windows"
 edition = "2021"
 
@@ -27,6 +27,7 @@ windows = { version = "0.61", features = [
   "Storage_Streams",
   "Win32_Foundation",
   "Win32_System_Performance",
+  "Win32_System_Diagnostics_ToolHelp",
 ] }
 
 [profile.release]

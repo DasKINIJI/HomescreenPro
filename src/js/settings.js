@@ -52,7 +52,7 @@ export function initSettings(apply) {
   modal.innerHTML = `<div class="modal-box">
     <nav class="modal-nav"><h2>Einstellungen</h2>
       ${Object.entries(TABS).map(([k, t]) => `<button data-tab="${k}">${icon(t.icon)} ${t.name}</button>`).join('')}
-      <div class="ver">Homescreen 1.0</div></nav>
+      <div class="ver">Homescreen 1.0.1</div></nav>
     <div class="modal-content"></div></div>`;
   content = modal.querySelector('.modal-content');
   modal.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => show(b.dataset.tab)));

@@ -284,7 +284,7 @@ function renderSearch() {
   const box = $('#searchResults');
   if (!q) { box.hidden = true; return; }
   results = [
-    ...settings.games.filter((g) => g.name.toLowerCase().includes(q)).map((g) => ({ label: g.name, hint: 'Spiel starten', ico: 'gamepad', run: () => invoke('launch', { target: g.target, args: g.args || '' }).then(() => toast(g.name + ' wird gestartet …')).catch(() => toast('Start fehlgeschlagen', true)) })),
+    ...settings.games.filter((g) => g.name.toLowerCase().includes(q)).map((g) => ({ label: g.name, hint: 'Spiel starten', ico: 'gamepad', run: () => invoke('launch', { target: g.target, args: g.args || '' }).then(() => { toast(g.name + ' wird gestartet …'); if (isApp) setTimeout(() => invoke('hide_window'), 800); }).catch(() => toast('Start fehlgeschlagen', true)) })),
     ...Object.entries(PAGES).filter(([, p]) => p.name.toLowerCase().includes(q)).map(([k, p]) => ({ label: p.name, hint: 'Seite', ico: p.icon, run: () => showPage(k) })),
     ...(['einstellungen', 'settings', 'farbe', 'design', 'schnee'].some((w) => w.startsWith(q) || q.startsWith(w)) ? [{ label: 'Einstellungen', hint: 'öffnen', ico: 'settings', run: () => openSettingsModal('general') }] : []),
     { label: `„${$('#search').value.trim()}“ im Web suchen`, hint: 'Google', ico: 'search', run: () => invoke('launch', { target: 'https://www.google.com/search?q=' + encodeURIComponent($('#search').value.trim()), args: '' }) },

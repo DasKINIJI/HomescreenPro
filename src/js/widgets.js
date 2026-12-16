@@ -317,7 +317,7 @@ export const WIDGET_IMPL = {
         const list = settings.games.length > LIMIT ? settings.games.slice(0, LIMIT - 1) : settings.games;
         body.innerHTML = `<div class="games">${list.map((g) => `
           <button class="game" data-g="${g.id}" style="--gc:${esc(g.color || '#444')}" title="${esc(g.name)} starten">
-            ${g.image ? `<img class="bg" src="${esc(g.image)}" alt="" onerror="this.remove()">` : ''}
+            ${g.image ? `<img class="bg" src="${esc(g.image)}" alt="" data-err="remove">` : ''}
             ${g.image && !g.icon ? '' : `<span class="gi">${esc(g.icon || g.name.slice(0, 1))}</span>`}
             ${state.running[g.id] ? '<span class="run">läuft</span>' : ''}
             <span class="gn">${esc(g.name)}</span>

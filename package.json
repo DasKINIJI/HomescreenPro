@@ -1,6 +1,6 @@
 {
   "name": "homescreen",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "private": true,
   "scripts": {
     "tauri": "tauri",
@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
   }
 }

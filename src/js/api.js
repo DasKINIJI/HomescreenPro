@@ -1,28 +1,34 @@
 // Verbindung zum Windows-Teil des Programms. Im normalen Browser (Vorschau)
 // werden Beispieldaten verwendet, damit man das Design auch ohne Windows sieht.
-const T = window.__TAURI__;
-export const isApp = !!T;
+// Die Tauri-Schnittstelle wird gezielt importiert (kein globales window.__TAURI__).
+import * as core from '../vendor/tauri-api/core.js';
+import * as events from '../vendor/tauri-api/event.js';
+import { getCurrentWebviewWindow } from '../vendor/tauri-api/webviewWindow.js';
+
+export const isApp = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 export async function invoke(cmd, args = {}) {
-  if (T) return T.core.invoke(cmd, args);
+  if (isApp) return core.invoke(cmd, args);
   return mock(cmd, args);
 }
 
 export function listen(event, cb) {
-  if (T) T.event.listen(event, cb);
+  if (isApp) events.listen(event, cb);
+}
+
+/** Lokale Datei fuer <img>/<video> (Screenshots-Galerie) */
+export function fileSrc(path) {
+  return isApp ? core.convertFileSrc(path) : path;
 }
 
 export function onFileDrop(cb) {
-  if (!T) return;
-  const win = T.webviewWindow?.getCurrentWebviewWindow?.() || T.window?.getCurrentWindow?.();
-  if (win?.onDragDropEvent) {
-    win.onDragDropEvent((e) => {
-      const p = e.payload;
-      if (p.type === 'enter' || p.type === 'over') document.body.classList.add('file-drag');
-      else document.body.classList.remove('file-drag');
-      if (p.type === 'drop') cb(p.paths || []);
-    });
-  }
+  if (!isApp) return;
+  getCurrentWebviewWindow().onDragDropEvent((e) => {
+    const p = e.payload;
+    if (p.type === 'enter' || p.type === 'over') document.body.classList.add('file-drag');
+    else document.body.classList.remove('file-drag');
+    if (p.type === 'drop') cb(p.paths || []);
+  });
 }
 
 export async function fetchText(url) {
@@ -58,6 +64,10 @@ function mock(cmd, args) {
     case 'net_stats': return { down: 2.4e6 * Math.random(), up: 3e5 * Math.random(), total_down: 8e9, total_up: 1e9 };
     case 'ping': return 14 + Math.random() * 8;
     case 'temps': return { cpu: 52 + Math.random() * 4, gpu: 61 + Math.random() * 3, gpu_name: 'NVIDIA GeForce RTX 4070' };
+    case 'mic_state': return { volume: 0.7, muted: false, devices: [{ id: 'm1', name: 'Mikrofon (HyperX Cloud II)', default: true }, { id: 'm2', name: 'Mikrofonarray (Realtek)', default: false }] };
+    case 'mic_level': return Math.abs(Math.sin(Date.now() / 300)) * 0.4 * Math.random();
+    case 'set_mic_volume': case 'set_mic_device': return true;
+    case 'wake_start': case 'wake_stop': case 'wake_pause': return null;
     case 'audio_state': return { volume: 0.42, muted: false, devices: [{ id: 'a', name: 'Lautsprecher (Realtek)', default: true }, { id: 'b', name: 'Headset (HyperX Cloud II)', default: false }] };
     case 'set_volume': case 'set_mute': case 'set_audio_device': return true;
     case 'lcu_get': return Promise.reject('CLIENT_CLOSED');

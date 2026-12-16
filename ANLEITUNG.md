@@ -87,6 +87,29 @@ Google-Kalender einblenden: Einstellungen → Kalender (dort steht, wo du die IC
 
 **Design teilen**: Einstellungen → Sichern & Teilen → „Design-Code kopieren“ und an Freunde schicken. Die fügen ihn dort ein und klicken „Übernehmen“. Name, Notizen, Spiele und Accounts werden dabei nicht geteilt.
 
+## 4c. Neu in Version 1.2.4: Jarvis (Sprachassistent) und Mikrofon
+
+**Einschalten:** Unten links in der Seitenleiste auf **„Jarvis“** klicken (der Punkt leuchtet lila = das Mikrofon wartet auf das Aktivierungswort). Nochmal klicken = aus.
+
+**Benutzen:** „Jarvis“ sagen, kurz auf den Ton warten, dann den Befehl sprechen. Ohne Aktivierungswort: **Strg + Umschalt + J** oder Rechtsklick auf „Jarvis“.
+
+Befehle, die immer gehen (ohne Internet-KI):
+- „Wie spät ist es?“, „Welches Datum haben wir?“
+- „Wie ist das Wetter?“, „Wie wird das Wetter morgen?“
+- „Timer 10 Minuten“, „Timer stoppen“
+- „Nächstes Lied“, „Vorheriges Lied“, „Pause“, „Musik weiter“, „Was läuft gerade?“, „Spiele Nightcall“ (Spotify)
+- „Lauter“, „Leiser“, „Lautstärke auf 30“, „Stumm“, „Ton an“
+- „Öffne Discord“, „Starte League of Legends“, „Zeig Statistik“, „Profil Arbeit“, „Fokus an“
+- „Suche nach …“ (Google), „Geh schlafen“ (schaltet Jarvis aus)
+
+**Einstellungen → „Jarvis & Mikrofon“:** Mikrofon auswählen, Eingangslautstärke, Pegelanzeige, Spracherkennung testen, Aktivierungswort, Empfindlichkeit, Anrede („Sir“), Windows-Stimme, Tempo und Tonhöhe.
+
+**Schlaue Antworten (freiwillig):** Mit einem Claude-API-Schlüssel (console.anthropic.com, kostet pro Frage meist unter einem Cent) beantwortet Jarvis auch freie Fragen.
+
+**Wenn Jarvis nicht reagiert:** Windows-Einstellungen → Datenschutz und Sicherheit → **Spracherkennung → „Online-Spracherkennung“ an**, und unter **Mikrofon → „Desktop-Apps den Zugriff erlauben“** an. Die Knöpfe dafür sind in den Jarvis-Einstellungen.
+
+**Datenschutz:** Das Aktivierungswort erkennt Windows direkt auf dem PC. Nur freie Fragen gehen als Text an Claude, und nur mit Schlüssel.
+
 ## 5. Sicherung
 
 Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei.

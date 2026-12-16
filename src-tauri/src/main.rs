@@ -8,6 +8,7 @@ mod extras;
 mod media;
 mod more;
 mod sys;
+mod voice;
 
 use std::sync::Mutex;
 
@@ -310,6 +311,47 @@ async fn voice_listen() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(more::listen)
         .await
         .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- Sprachassistent / Mikrofon
+#[tauri::command]
+async fn mic_state() -> Option<voice::MicState> {
+    tauri::async_runtime::spawn_blocking(voice::mic_state).await.ok().flatten()
+}
+#[tauri::command]
+async fn set_mic_volume(level: f32) -> bool {
+    tauri::async_runtime::spawn_blocking(move || voice::set_mic_volume(level)).await.unwrap_or(false)
+}
+#[tauri::command]
+async fn set_mic_device(id: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || voice::set_mic_device(&id)).await.unwrap_or(false)
+}
+#[tauri::command]
+fn mic_level() -> f32 {
+    voice::mic_level()
+}
+#[tauri::command]
+fn wake_start(app: tauri::AppHandle, words: Vec<String>, min_conf: f64) {
+    use tauri::Emitter;
+    let a1 = app.clone();
+    voice::wake_start(
+        words,
+        min_conf,
+        move |w| {
+            let _ = a1.emit("wake-word", w);
+        },
+        move |e| {
+            let _ = app.emit("wake-error", e);
+        },
+    );
+}
+#[tauri::command]
+fn wake_stop() {
+    voice::wake_stop();
+}
+#[tauri::command]
+fn wake_pause(paused: bool) {
+    voice::wake_pause(paused);
 }
 
 /// Zeigt eine Datei im Explorer an (markiert).
@@ -749,6 +791,13 @@ fn main() {
             focus_mode,
             mute_apps,
             voice_listen,
+            mic_state,
+            set_mic_volume,
+            set_mic_device,
+            mic_level,
+            wake_start,
+            wake_stop,
+            wake_pause,
             reveal_file,
             http_request,
             pkce_pair,

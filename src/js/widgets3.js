@@ -1,6 +1,6 @@
 // Widgets aus Version 1.2: Valorant, League-News, Gewohnheiten, Screenshots, Wochenrueckblick.
 import { icon } from './icons.js';
-import { invoke, isApp } from './api.js';
+import { invoke, isApp, fileSrc } from './api.js';
 import { settings, saveSettings, habits, saveHabits, playtime, usage, todoLog, uid } from './store.js';
 import { state, on, dayKey, pad } from './data.js';
 import { loadValorant, loadLolNews, activeValAccount, trackerUrl, valTier, valTierIcon } from './data2.js';
@@ -8,8 +8,6 @@ import { toast, openSettings } from './ui.js';
 import { esc } from './widgets.js';
 import * as SP from './spotify.js';
 
-const T = window.__TAURI__;
-const fileSrc = (p) => (T?.core?.convertFileSrc ? T.core.convertFileSrc(p) : p);
 const open = (url) => invoke('launch', { target: url, args: '' });
 
 function ago(ts) {
@@ -79,20 +77,20 @@ export const WIDGETS3 = {
         const wins = V.matches.filter((m) => m.won === true).length, losses = V.matches.filter((m) => m.won === false).length;
         body.innerHTML = `
           <div class="lol-top">
-            ${V.card ? `<img class="lol-icon" src="${esc(V.card)}" alt="" onerror="this.style.visibility='hidden'">` : ''}
+            ${V.card ? `<img class="lol-icon" src="${esc(V.card)}" alt="" data-err="hide">` : ''}
             <div><b style="font-size:16px">${esc(V.name)}</b> <span style="color:var(--muted)">#${esc(V.tag)}</span>
               <div style="color:var(--muted);font-size:12px">${V.level ? `Level ${V.level}` : ''}${V.matches.length ? `${V.level ? ' · ' : ''}letzte ${V.matches.length}: <b style="color:var(--text)">${wins}S ${losses}N</b>` : ''}</div></div>
             <span style="margin-left:auto;font-size:11px;text-align:right;color:${err && err !== 'NO_KEY' ? 'var(--warn)' : 'var(--dim)'}">${err && err !== 'NO_KEY' ? esc(err) : err === 'NO_KEY' ? 'Schlüssel fehlt, letzter Stand' : state.valorantLoading ? 'lädt …' : esc(ago(V.at))}</span>
           </div>
           <div class="lol-ranks">
-            <div class="lol-rank val" style="--tc:#ff4655"><img class="val-tier" src="${valTierIcon(r.id)}" alt="" onerror="this.style.visibility='hidden'">
+            <div class="lol-rank val" style="--tc:#ff4655"><img class="val-tier" src="${valTierIcon(r.id)}" alt="" data-err="hide">
               <div><small>Aktueller Rang</small><b>${esc(valTier(r.name))}</b><span>${r.rr != null ? `${r.rr} RR` : ''}${r.last != null ? ` · letztes Spiel <b style="color:${r.last >= 0 ? 'var(--good)' : 'var(--bad)'}">${r.last >= 0 ? '+' : ''}${r.last}</b>` : ''}</span></div></div>
-            <div class="lol-rank val" style="--tc:#f4c874"><img class="val-tier" src="${valTierIcon(r.peakId)}" alt="" onerror="this.style.visibility='hidden'">
+            <div class="lol-rank val" style="--tc:#f4c874"><img class="val-tier" src="${valTierIcon(r.peakId)}" alt="" data-err="hide">
               <div><small>Höchster Rang</small><b>${r.peakName ? esc(valTier(r.peakName)) : '–'}</b><span>${esc(r.peakSeason || '')}</span></div></div>
           </div>
           <div class="lol-matches">${V.matches.map((m) => `
             <div class="lol-m ${m.won === true ? 'win' : m.won === false ? 'loss' : ''}" title="${esc(m.map)} · ${esc(MODES[m.mode] || m.mode)} · ${ago(m.start)}">
-              ${m.agentImg ? `<img src="${esc(m.agentImg)}" alt="" onerror="this.style.visibility='hidden'">` : ''}
+              ${m.agentImg ? `<img src="${esc(m.agentImg)}" alt="" data-err="hide">` : ''}
               <b>${m.k}/${m.d}/${m.a}</b><small>${esc(m.map)}${m.score ? ' ' + m.score : ''}</small><small>${esc(MODES[m.mode] || m.mode)}</small>
             </div>`).join('') || '<div class="empty">Keine Spiele gefunden</div>'}</div>`;
       };
@@ -117,7 +115,7 @@ export const WIDGETS3 = {
             <small>${icon('zap')} Neuester Patch · ${date(p.date)}</small><b>${esc(p.title)}</b><span>Patchnotes lesen ${icon('external')}</span></button>` : ''}
           <div class="news-list">${N.news.slice(0, 6).map((n) => `
             <button class="news-item" data-u="${esc(n.url)}">
-              ${n.image ? `<img src="${esc(n.image)}" alt="" loading="lazy" onerror="this.remove()">` : `<span class="ph">${icon('news')}</span>`}
+              ${n.image ? `<img src="${esc(n.image)}" alt="" loading="lazy" data-err="remove">` : `<span class="ph">${icon('news')}</span>`}
               <span class="nt"><b>${esc(n.title)}</b><small>${[n.category, date(n.date)].filter(Boolean).map(esc).join(' · ')}</small></span>
             </button>`).join('')}</div>`;
         body.querySelectorAll('[data-u]').forEach((b) => (b.onclick = () => open(b.dataset.u)));

@@ -9,6 +9,7 @@ import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStrea
 import { saveBgFile, applyBackground } from './background.js';
 import { toast, setSettingsOpener } from './ui.js';
 import { esc } from './widgets.js';
+import * as JV from './jarvis.js';
 
 export const ACCENTS = [
   ['Lila', '#7c6cff'], ['Violett', '#a855f7'], ['Blau', '#3b82f6'], ['Eisblau', '#38bdf8'], ['Türkis', '#14b8a6'],
@@ -46,6 +47,7 @@ const TABS = {
   discord: { name: 'Discord & Spotify', icon: 'chat' },
   league: { name: 'League of Legends', icon: 'trophy' },
   valorant: { name: 'Valorant', icon: 'target' },
+  jarvis: { name: 'Jarvis & Mikrofon', icon: 'mic' },
   focus: { name: 'Fokus-Modus', icon: 'focus' },
   gallery: { name: 'Screenshots', icon: 'image' },
   streams: { name: 'Live-Streams', icon: 'tv' },
@@ -143,6 +145,38 @@ function show(tab) {
             3. Den Schlüssel (beginnt mit <code>HDEV-</code>) kopieren und oben einfügen.<br>
             Der Basic-Schlüssel ist kostenlos und läuft nicht ab. Das ist sicher: Es werden nur öffentliche Spieldaten gelesen, Valorant und Vanguard werden nicht berührt.</div>`;
       break;
+    case 'jarvis': {
+      const j = settings.jarvis;
+      const err = JV.wakeError();
+      html = head('Jarvis & Mikrofon', 'Dein Sprachassistent: Sag „' + esc(j.wake || 'Jarvis') + '“ und gib einen Befehl, zum Beispiel „Wie wird das Wetter?“, „Timer 10 Minuten“, „Nächstes Lied“, „Lauter“ oder „Öffne Discord“.')
+        + `<div class="section-label">Mikrofon</div>`
+        + row('Mikrofon', 'Welches Mikrofon Windows (und damit auch Discord, Spiele …) als Standard benutzt.', `<select class="input" id="micDev"><option>Wird geladen …</option></select>`)
+        + row('Eingangslautstärke', 'Wenn der Balken beim normalen Sprechen kaum ausschlägt, höher stellen.', `<input type="range" id="micVol" min="0" max="100" step="1" style="width:200px"> <span id="micVolTxt" class="muted"></span>`)
+        + `<div class="row"><div class="txt"><b>Pegel</b><small>Sprich etwas, der Balken sollte sich bewegen.</small></div><div class="mic-meter"><i id="micBar"></i></div></div>`
+        + row('Spracherkennung testen', 'Sag einen Satz. Danach steht hier, was verstanden wurde.', `<button class="btn" id="micTest">${icon('mic')} Test starten</button>`)
+        + `<div class="help" id="micTestOut" hidden></div>`
+        + `<div class="add-row" style="margin-top:6px"><button class="btn small" data-ms="ms-settings:sound">${icon('external')} Windows-Sound</button><button class="btn small" data-ms="ms-settings:privacy-microphone">${icon('external')} Mikrofon-Datenschutz</button><button class="btn small" data-ms="ms-settings:privacy-speech">${icon('external')} Online-Spracherkennung</button></div>`
+        + `<div class="section-label">Assistent</div>`
+        + row('Sprachassistent an', 'Das Mikrofon wartet auf das Aktivierungswort. Ausschalten geht auch mit einem Klick auf „' + esc(j.wake || 'Jarvis') + '“ unten links in der Seitenleiste.', `<label class="switch"><input type="checkbox" id="jvOn" ${j.enabled ? 'checked' : ''}><span></span></label>`)
+        + (err && j.enabled ? `<div class="help warn"><b>Problem:</b> ${esc(err)}<br>Meist hilft: Windows-Einstellungen → Datenschutz → Spracherkennung → „Online-Spracherkennung“ an, und unter Mikrofon „Desktop-Apps den Zugriff erlauben“.</div>` : '')
+        + row('Aktivierungswort', 'Ein gut unterscheidbares Wort mit 2–3 Silben klappt am besten.', `<input class="input" id="jvWake" value="${esc(j.wake)}" maxlength="20">`)
+        + row('Empfindlichkeit', 'Höher = reagiert leichter, aber auch öfter aus Versehen.', `<input type="range" id="jvSens" min="0" max="1" step="0.05" value="${j.sens}" style="width:200px">`)
+        + row('Anrede', 'Wie Jarvis dich anspricht, z. B. „Sir“, „Chef“ oder leer lassen.', `<input class="input" id="jvTitle" value="${esc(j.title)}" maxlength="20">`)
+        + row('Stimme', 'Windows-Stimmen. Weitere gibt es unter Windows-Einstellungen → Zeit und Sprache → Sprachausgabe.', `<select class="input" id="jvVoice"></select>`)
+        + row('Sprechtempo', '', `<input type="range" id="jvRate" min="0.6" max="1.6" step="0.05" value="${j.rate}" style="width:200px">`)
+        + row('Stimmhöhe', '', `<input type="range" id="jvPitch" min="0.5" max="1.5" step="0.05" value="${j.pitch}" style="width:200px">`)
+        + row('Signalton', 'Kurzer Ton, wenn Jarvis zuhört.', `<label class="switch"><input type="checkbox" id="jvChime" ${j.chime ? 'checked' : ''}><span></span></label>`)
+        + row('Ausprobieren', 'Oder Strg + Umschalt + J drücken bzw. Rechtsklick auf „' + esc(j.wake || 'Jarvis') + '“: Dann hört er ohne Aktivierungswort zu.', `<button class="btn" id="jvSay">${icon('play')} Stimme testen</button> <button class="btn primary" id="jvTalk">${icon('mic')} Jetzt sprechen</button>`)
+        + `<div class="section-label">Schlaue Antworten (optional)</div>`
+        + row('Claude-API-Schlüssel', 'Ohne Schlüssel kann Jarvis alle eingebauten Befehle. Mit Schlüssel beantwortet er auch freie Fragen („Erklär mir schwarze Löcher“).', `<input class="input" id="jvKey" type="password" value="${esc(j.apiKey)}" placeholder="sk-ant-…"> <button class="btn small" id="jvKeyTest">Prüfen</button>`)
+        + `<div class="help"><b>So bekommst du einen Schlüssel:</b><br>
+            1. Öffne <code>console.anthropic.com</code> und lege ein Konto an.<br>
+            2. Unter <b>„Billing“</b> etwas Guthaben aufladen (z. B. 5 €). Eine Frage kostet meist weniger als einen Cent.<br>
+            3. Unter <b>„API Keys“</b> → <b>„Create Key“</b>, den Schlüssel (beginnt mit <code>sk-ant-</code>) kopieren und oben einfügen.<br>
+            Der Schlüssel bleibt nur auf diesem PC gespeichert.</div>
+          <div class="help"><b>Datenschutz:</b> Das Aktivierungswort erkennt Windows direkt auf deinem PC, es wird nichts aufgenommen oder gespeichert. Erst nach „${esc(j.wake || 'Jarvis')}“ wird dein Befehl erkannt (mit der Windows-Spracherkennung). Eingebaute Befehle bleiben auf dem PC. Nur freie Fragen gehen als Text an Claude, und nur wenn ein Schlüssel eingetragen ist. Solange der Punkt bei „${esc(j.wake || 'Jarvis')}“ unten links leuchtet, hört das Mikrofon auf das Aktivierungswort.</div>`;
+      break;
+    }
     case 'focus':
       html = head('Fokus-Modus', 'Während einer Pomodoro-Fokusrunde (Widget „Timer & Wecker“) wirst du nicht gestört.')
         + row('Fokus-Modus mit Pomodoro', 'Startet automatisch mit jeder Fokus-Runde und endet in der Pause.', `<label class="switch"><input type="checkbox" data-fk="withPomodoro" ${settings.focus.withPomodoro ? 'checked' : ''}><span></span></label>`)
@@ -415,6 +449,70 @@ function bind(tab) {
       addAcc(id, $('#valReg').value);
     };
     $('#valKey').onchange = (e) => { v.apiKey = e.target.value.trim(); save(); toast('Schlüssel gespeichert, Daten werden geladen …'); };
+  }
+
+  if (tab === 'jarvis') {
+    const j = settings.jarvis;
+    const saveJ = (restart) => { saveSettings('jarvis'); if (restart) JV.restartWake(); };
+    $$('[data-ms]').forEach((b) => (b.onclick = () => invoke('launch', { target: b.dataset.ms, args: '' })));
+    // Mikrofone
+    const dev = $('#micDev'), vol = $('#micVol'), volTxt = $('#micVolTxt');
+    const loadMics = async () => {
+      const m = await invoke('mic_state').catch(() => null);
+      if (!m || !m.devices?.length) { dev.innerHTML = '<option>Kein Mikrofon gefunden</option>'; dev.disabled = true; vol.disabled = true; return; }
+      dev.innerHTML = m.devices.map((d) => `<option value="${esc(d.id)}" ${d.default ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
+      vol.value = Math.round(m.volume * 100); volTxt.textContent = vol.value + ' %';
+    };
+    loadMics();
+    dev.onchange = async () => { const ok = await invoke('set_mic_device', { id: dev.value }).catch(() => false); toast(ok ? 'Mikrofon gewechselt' : 'Wechsel nicht möglich', !ok); loadMics(); if (ok) JV.restartWake(); };
+    vol.oninput = () => { volTxt.textContent = vol.value + ' %'; invoke('set_mic_volume', { level: vol.value / 100 }); };
+    const bar = $('#micBar');
+    const meter = setInterval(async () => {
+      if (!content.contains(bar) || modal.hidden) return clearInterval(meter);
+      const lv = await invoke('mic_level').catch(() => 0);
+      bar.style.width = Math.min(100, Math.sqrt(lv || 0) * 100) + '%';
+      bar.classList.toggle('hot', lv > 0.6);
+    }, 100);
+    $('#micTest').onclick = async () => {
+      const out = $('#micTestOut'), b = $('#micTest');
+      if (!isApp) { toast('Geht nur im Programm'); return; }
+      b.disabled = true; b.innerHTML = `${icon('mic')} Sprich jetzt …`; out.hidden = true;
+      invoke('wake_pause', { paused: true });
+      try {
+        const t = (await invoke('voice_listen')).trim();
+        out.innerHTML = t ? `Verstanden: <b>„${esc(t)}“</b>` : 'Nichts verstanden. Lauter sprechen oder die Eingangslautstärke erhöhen.';
+      } catch (e) {
+        const err = String(e);
+        out.innerHTML = err.includes('PRIVACY') ? 'Bitte in Windows die <b>Online-Spracherkennung</b> einschalten (Knopf oben).' : err.includes('MIC') ? 'Kein Mikrofon-Zugriff. Bitte unter <b>Mikrofon-Datenschutz</b> den Desktop-Apps den Zugriff erlauben.' : err.includes('LANG') ? 'Für deine Windows-Sprache ist keine Spracherkennung installiert.' : 'Fehler: ' + esc(err);
+      } finally {
+        out.hidden = false; b.disabled = false; b.innerHTML = `${icon('mic')} Test starten`;
+        if (j.enabled) invoke('wake_pause', { paused: false });
+      }
+    };
+    // Assistent
+    $('#jvOn').onchange = (e) => { j.enabled = e.target.checked; saveJ(true); show('jarvis'); };
+    $('#jvWake').onchange = (e) => { j.wake = e.target.value.trim() || 'Jarvis'; saveJ(true); };
+    $('#jvSens').onchange = (e) => { j.sens = +e.target.value; saveJ(true); };
+    $('#jvTitle').onchange = (e) => { j.title = e.target.value.trim(); saveJ(); };
+    $('#jvRate').onchange = (e) => { j.rate = +e.target.value; saveJ(); };
+    $('#jvPitch').onchange = (e) => { j.pitch = +e.target.value; saveJ(); };
+    $('#jvChime').onchange = (e) => { j.chime = e.target.checked; saveJ(); };
+    const vs = $('#jvVoice');
+    const fillVoices = () => {
+      const list = JV.voices();
+      vs.innerHTML = `<option value="">Automatisch (deutsche Stimme)</option>` + list.map((v) => `<option value="${esc(v.name)}" ${v.name === j.voice ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft /, ''))} (${esc(v.lang)})</option>`).join('');
+    };
+    fillVoices();
+    window.speechSynthesis?.addEventListener?.('voiceschanged', fillVoices, { once: true });
+    vs.onchange = () => { j.voice = vs.value; saveJ(); JV.speak(`Guten Tag${j.title ? ', ' + j.title : ''}. So klinge ich jetzt.`); };
+    $('#jvSay').onclick = () => JV.speak(`Alle Systeme bereit${j.title ? ', ' + j.title : ''}. Womit kann ich dienen?`);
+    $('#jvTalk').onclick = () => { close(); JV.converse({ greet: false }); };
+    $('#jvKey').onchange = (e) => { j.apiKey = e.target.value.trim(); saveJ(); toast(j.apiKey ? 'Schlüssel gespeichert' : 'Schlüssel entfernt'); };
+    $('#jvKeyTest').onclick = async () => {
+      const k = $('#jvKey').value.trim();
+      if (!k) return toast('Bitte zuerst einen Schlüssel eintragen', true);
+      try { await JV.testKey(k); j.apiKey = k; saveJ(); toast('Schlüssel funktioniert!'); } catch (e) { toast('Schlüssel geht nicht: ' + e.message, true); }
+    };
   }
 
   if (tab === 'focus') {

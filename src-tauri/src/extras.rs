@@ -146,7 +146,7 @@ pub fn set_mute(_m: bool) -> bool { false }
 pub fn set_audio_device(_id: &str) -> bool { false }
 
 #[cfg(windows)]
-pub use audio::{audio_state, set_audio_device, set_mute, set_volume};
+pub use audio::{audio_state, mic_state, set_audio_device, set_mic_device, set_mic_volume, set_mute, set_volume};
 
 #[cfg(windows)]
 #[allow(non_snake_case)]
@@ -156,7 +156,7 @@ mod audio {
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eCommunications, eConsole, eMultimedia, eRender, ERole, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDeviceEnumerator, MMDeviceEnumerator,
         DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::{
@@ -262,5 +262,77 @@ mod audio {
             }
             ok
         }
+    }
+
+    fn list_devices(flow: EDataFlow) -> (String, Vec<(String, String)>) {
+        let mut out = Vec::new();
+        let mut default_id = String::new();
+        unsafe {
+            let Ok(en) = enumerator() else { return (default_id, out) };
+            default_id = en
+                .GetDefaultAudioEndpoint(flow, eConsole)
+                .and_then(|d| d.GetId())
+                .map(|p| {
+                    let s = p.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(p.0 as _));
+                    s
+                })
+                .unwrap_or_default();
+            if let Ok(col) = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) {
+                let n = col.GetCount().unwrap_or(0);
+                for i in 0..n {
+                    let Ok(dev) = col.Item(i) else { continue };
+                    let Ok(pid) = dev.GetId() else { continue };
+                    let id = pid.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(pid.0 as _));
+                    let name = dev
+                        .OpenPropertyStore(STGM_READ)
+                        .and_then(|st| st.GetValue(&PKEY_Device_FriendlyName))
+                        .map(|pv| pv.to_string())
+                        .unwrap_or_else(|_| "Mikrofon".into());
+                    out.push((id, name));
+                }
+            }
+        }
+        (default_id, out)
+    }
+
+    fn mic_ctl() -> windows::core::Result<IAudioEndpointVolume> {
+        unsafe {
+            let dev = enumerator()?.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+            dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+        }
+    }
+
+    pub fn mic_state() -> Option<crate::voice::MicState> {
+        init();
+        let (def, list) = list_devices(eCapture);
+        let (volume, muted) = unsafe {
+            match mic_ctl() {
+                Ok(v) => (v.GetMasterVolumeLevelScalar().unwrap_or(0.0), v.GetMute().map(|m| m.as_bool()).unwrap_or(false)),
+                Err(_) => (0.0, false),
+            }
+        };
+        let devices = list
+            .into_iter()
+            .map(|(id, name)| crate::voice::MicDevice { default: id == def, id, name })
+            .collect();
+        Some(crate::voice::MicState { volume, muted, devices })
+    }
+
+    pub fn set_mic_volume(level: f32) -> bool {
+        init();
+        unsafe {
+            mic_ctl()
+                .and_then(|v| {
+                    let _ = v.SetMute(false, std::ptr::null());
+                    v.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null())
+                })
+                .is_ok()
+        }
+    }
+
+    pub fn set_mic_device(id: &str) -> bool {
+        set_audio_device(id)
     }
 }

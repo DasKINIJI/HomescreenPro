@@ -773,3 +773,40 @@ body.focus-mode .hero .pill { box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .5);
 .sc-cols .sw.on { border-color: #fff; }
 .sc-hint { font-size: 11px; color: var(--dim); line-height: 1.45; margin-top: 8px; }
 .sc-hint code { font-size: 10.5px; }
+
+/* ============ Jarvis (Sprachassistent) ============ */
+.jv-pill { display: flex; align-items: center; gap: 8px; width: calc(100% - 4px); margin: 0 2px 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-align: left; transition: border-color .2s, color .2s; }
+.jv-pill:hover { border-color: var(--line-2); color: var(--text); }
+.jv-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+.jv-pill::after { content: 'aus'; margin-left: auto; font-size: 11px; color: var(--dim); }
+.jv-pill.on { color: var(--text); border-color: rgba(var(--accent-rgb), .35); }
+.jv-pill.on::after { content: 'hört zu'; color: var(--accent-2); }
+.jv-pill.on .dot { background: var(--accent); box-shadow: 0 0 0 0 rgba(var(--accent-rgb), .6); animation: jvPulse 2.4s infinite; }
+.jv-pill.busy::after { content: 'aktiv'; }
+.jv-pill.err .dot { background: var(--bad); animation: none; }
+.jv-pill.err::after { content: 'Problem'; color: var(--bad); }
+@keyframes jvPulse { 0% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), .6); } 70% { box-shadow: 0 0 0 7px rgba(var(--accent-rgb), 0); } 100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0); } }
+
+.jv-ov { position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; z-index: 90; transition: opacity .25s, transform .25s; }
+.jv-ov.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.jv-box { display: flex; align-items: center; gap: 16px; min-width: 340px; max-width: min(640px, 80vw); padding: 14px 16px 14px 14px; border-radius: 14px; background: rgba(14, 14, 18, .96); border: 1px solid rgba(var(--accent-rgb), .35); box-shadow: 0 18px 50px rgba(0, 0, 0, .55), 0 0 40px rgba(var(--accent-rgb), .15); }
+.jv-txt { flex: 1; min-width: 0; }
+.jv-txt b { display: block; font-size: 13px; color: var(--accent-2); letter-spacing: .02em; }
+.jv-txt small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.jv-txt p { margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: var(--text); }
+.jv-orb { position: relative; width: 44px; height: 44px; flex: none; }
+.jv-orb i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(var(--accent-rgb), .7); }
+.jv-orb i:nth-child(1) { background: radial-gradient(circle, rgba(var(--accent-rgb), .55), rgba(var(--accent-rgb), .08) 70%); }
+.jv-orb i:nth-child(2) { inset: 8px; border-color: rgba(167, 139, 250, .8); }
+.jv-orb i:nth-child(3) { inset: 16px; background: var(--accent-2); border: 0; }
+.jv-box.listen .jv-orb i:nth-child(1) { animation: jvBreath 1s ease-in-out infinite; }
+.jv-box.think .jv-orb i:nth-child(2) { border-style: dashed; animation: jvSpin 1.2s linear infinite; }
+.jv-box.speak .jv-orb i:nth-child(3) { animation: jvBreath .6s ease-in-out infinite; }
+@keyframes jvBreath { 50% { transform: scale(1.12); opacity: .75; } }
+@keyframes jvSpin { to { transform: rotate(360deg); } }
+
+.mic-meter { width: 220px; height: 10px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.mic-meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--good), var(--accent)); transition: width .08s; }
+.mic-meter i.hot { background: linear-gradient(90deg, var(--good), var(--warn), var(--bad)); }
+.help.warn { border-color: rgba(248, 113, 113, .4); }
+.muted { color: var(--muted); font-size: 12px; }

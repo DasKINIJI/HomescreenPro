@@ -88,6 +88,9 @@ setInterval(() => {
   }
 }, 1000);
 function startTimer(sec) { timer.total = sec; timer.end = Date.now() + sec * 1000; timer.running = true; }
+/** Fuer Sprachbefehle: normalen Timer starten (laeuft auch ohne sichtbares Widget) */
+export function voiceTimer(sec) { timer.mode = 'timer'; timer.left = 0; startTimer(sec); }
+export function stopVoiceTimer() { if (timer.mode !== 'timer') return false; const was = timer.running; timer.running = false; timer.left = 0; return was; }
 
 export const WIDGETS2 = {
   // ---------------------------------------------------------------- League of Legends
@@ -121,14 +124,14 @@ export const WIDGETS2 = {
         const wins = L.matches.filter((m) => m.win).length;
         body.innerHTML = `
           <div class="lol-top">
-            <img class="lol-icon" src="https://ddragon.leagueoflegends.com/cdn/${L.ver}/img/profileicon/${L.icon}.png" alt="" onerror="this.style.visibility='hidden'">
+            <img class="lol-icon" src="https://ddragon.leagueoflegends.com/cdn/${L.ver}/img/profileicon/${L.icon}.png" alt="" data-err="hide">
             <div><b style="font-size:16px">${esc(L.name)}</b> <span style="color:var(--muted)">#${esc(L.tag)}</span><div style="color:var(--muted);font-size:12px">Level ${L.level}${L.matches.length ? ` · letzte ${L.matches.length}: <b style="color:var(--text)">${wins}S ${L.matches.length - wins}N</b>` : ''}</div></div>
             ${state.leagueError ? `<span style="margin-left:auto;color:var(--warn);font-size:11.5px">${esc(state.leagueError)}</span>` : state.leagueNote ? `<span style="margin-left:auto;color:var(--dim);font-size:11px;text-align:right">${esc(state.leagueNote)}</span>` : ''}
           </div>
           <div class="lol-ranks">${rank(solo, 'Solo/Duo')}${rank(flex, 'Flex')}</div>
           <div class="lol-matches">${L.matches.map((m) => `
             <div class="lol-m ${m.win ? 'win' : 'loss'}" title="${QUEUES[m.queue] || 'Spiel'} · ${ago(m.end)}">
-              <img src="https://ddragon.leagueoflegends.com/cdn/${L.ver}/img/champion/${m.champ}.png" alt="" onerror="this.style.visibility='hidden'">
+              <img src="https://ddragon.leagueoflegends.com/cdn/${L.ver}/img/champion/${m.champ}.png" alt="" data-err="hide">
               <b>${m.k}/${m.d}/${m.a}</b><small>${QUEUES[m.queue] || 'Spiel'}</small><small>${ago(m.end)}</small>
             </div>`).join('')}</div>`;
       };

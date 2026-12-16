@@ -1,11 +1,11 @@
 {
-  "version": "1.2.3",
-  "notes": "Rechte Leiste: eigene Shortcut-Kacheln",
-  "pub_date": "2026-12-16T21:52:14Z",
+  "version": "1.2.4",
+  "notes": "Jarvis-Sprachassistent mit Aktivierungswort, Mikrofon-Einstellungen, mehr Sicherheit (Content Security Policy).",
+  "pub_date": "2026-12-16T22:25:13Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUlnNjN6NGFDWTJoTzZkcVEyQklGZVhrNU9PQXNKbmkxQXlKdEdaTkVoM2xoYyt6Q2hMWlgyUzVQbDV1SGRHK3VrU1NXdVZ2Qmg4VVJBQlFENGcwQmdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDU3OTM0CWZpbGU6SG9tZXNjcmVlbl8xLjIuM194NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjMKT1lRNDlGQmhiQUw2Q2NKdFhQRnBWZEUzQlYzemdmUjRPb1ZpdUJoaS9rTjYxeTg2SnRrUXJzd0QvL2xtOHpBZ29Sd202VWZGMVlRMFNqTWI1SWhZQnc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.3_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUZpM0wwdTNkSW54a01OMjYrSEpUNk5mTGZWbU1TTllZUG9BSGpBQllTamFrY0dvbFljOGcwdXFGUCszQVVnRnhiN3plMWcrYnJGQ2N2UDg2WWhhQndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDU5OTAwCWZpbGU6SG9tZXNjcmVlbl8xLjIuNF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjQKVHBWWkxOaHMzSzBTbXBrWGxsM1Zxb3NYZ281Y1BFS2FwemdJRnIyM0RvN3p0bDVHZFZtckpVVWgzWHlRRm50R0dkSFYwWEEyZk9vNWo1cFVLR3ptQnc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.4_x64-setup.exe"
     }
   }
 }

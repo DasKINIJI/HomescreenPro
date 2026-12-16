@@ -13,6 +13,17 @@ import { setFocus } from './focus.js';
 Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3);
 import { initSettings, open as openSettingsModal, BACKGROUNDS, prettyKey } from './settings.js';
 import { toast } from './ui.js';
+import { initJarvis } from './jarvis.js';
+
+// Bilder, die nicht laden: ohne Inline-Skripte (Content Security Policy) behandeln
+document.addEventListener('error', (e) => {
+  const el = e.target;
+  const how = el?.dataset?.err;
+  if (!how) return;
+  if (how === 'remove') el.remove();
+  else if (how === 'hide') el.style.visibility = 'hidden';
+  else if (how === 'globe') el.replaceWith(document.createTextNode('🌐'));
+}, true);
 
 const $ = (s) => document.querySelector(s);
 
@@ -276,7 +287,7 @@ let scEdit = false, scForm = null;
 function scIcon(sc) {
   if (sc.icon) return `<span class="sc-emo">${esc(sc.icon)}</span>`;
   const m = String(sc.target).match(/^https?:\/\/([^/]+)/i);
-  if (m) return `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(m[1])}&sz=64" alt="" onerror="this.replaceWith(document.createTextNode('🌐'))">`;
+  if (m) return `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(m[1])}&sz=64" alt="" data-err="globe">`;
   if (/^[a-z][\w+.-]+:(?!\\)/i.test(sc.target)) return '<span class="sc-emo">🔗</span>';
   if (/\.(exe|lnk|url|bat|cmd|appref-ms)$/i.test(sc.target)) return `<span class="sc-ltr">${esc((sc.name || '?').slice(0, 1).toUpperCase())}</span>`;
   if (/\.[a-z0-9]{2,5}$/i.test(sc.target)) return '<span class="sc-emo">📄</span>';
@@ -524,6 +535,31 @@ function init() {
   $('#searchIco').innerHTML = icon('search');
   $('#micBtn').innerHTML = icon('mic');
   $('#micBtn').onclick = voice;
+  initJarvis({
+    open: async (name) => {
+      const q = name.toLowerCase();
+      const g = settings.games.find((x) => x.name.toLowerCase() === q) || settings.games.find((x) => x.name.toLowerCase().includes(q) || q.includes(x.name.toLowerCase()));
+      if (g) { await invoke('launch', { target: g.target, args: g.args || '' }); return g.name; }
+      const apps = window.__apps || [];
+      const a = apps.find((x) => x.name.toLowerCase() === q) || apps.find((x) => x.name.toLowerCase().startsWith(q)) || apps.find((x) => x.name.toLowerCase().includes(q));
+      if (a) { await invoke('launch', { target: a.path, args: '' }); return a.name; }
+      if (looksLikeUrl(q.replace(/\s+punkt\s+/g, '.'))) { const u = q.replace(/\s+punkt\s+/g, '.'); await invoke('launch', { target: 'https://' + u.replace(/^https?:\/\//, ''), args: '' }); return u; }
+      return null;
+    },
+    profile: (name) => {
+      const p = settings.profiles.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (!p) return false;
+      showPage('home'); switchProfile(p.id); return true;
+    },
+    page: (name) => {
+      const q = name.toLowerCase();
+      if (/einstellung/.test(q)) { openSettingsModal('general'); return true; }
+      const e = Object.entries(PAGES).find(([k, p]) => p.name.toLowerCase() === q || k === q);
+      if (!e) return false;
+      showPage(e[0]); return true;
+    },
+    settings: (tab) => openSettingsModal(tab),
+  });
   $('#userName').onclick = editName;
   $('#avatar').onclick = editName;
   if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(editName, 600);

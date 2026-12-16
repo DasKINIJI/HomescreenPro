@@ -1,0 +1,379 @@
+// Jarvis: Sprachassistent mit Aktivierungswort, Sprachausgabe und (optional) Claude-KI.
+// Das Aktivierungswort wird lokal von Windows erkannt. Erst nach dem Wort hoert der
+// Assistent den Befehl. Nur wenn ein Claude-Schluessel eingetragen ist und die Frage
+// kein eingebauter Befehl ist, geht der erkannte Text an die Claude-API.
+import { icon } from './icons.js';
+import { invoke, isApp, listen } from './api.js';
+import { settings, saveSettings, onSettings } from './store.js';
+import { state, mediaControl, pollAudio } from './data.js';
+import { weatherInfo } from './widgets.js';
+import { voiceTimer, stopVoiceTimer } from './widgets2.js';
+import { setFocus } from './focus.js';
+import * as SP from './spotify.js';
+import { toast } from './ui.js';
+
+const J = () => settings.jarvis;
+let ctx = { open: async () => null, profile: () => false, page: () => false };
+let busy = false, wakeOn = false, wakeErr = '';
+const history = [];
+
+// ---------------------------------------------------------------- Stimme
+export function voices() {
+  const all = window.speechSynthesis?.getVoices?.() || [];
+  return all.filter((v) => v.lang?.toLowerCase().startsWith('de')).concat(all.filter((v) => !v.lang?.toLowerCase().startsWith('de')));
+}
+function pickVoice() {
+  const list = voices();
+  return list.find((v) => v.name === J().voice)
+    || list.find((v) => /^de/i.test(v.lang) && /conrad|killian|stefan|florian|ralf|male/i.test(v.name))
+    || list.find((v) => /^de/i.test(v.lang)) || list[0] || null;
+}
+export function speak(text) {
+  return new Promise((resolve) => {
+    const s = window.speechSynthesis;
+    if (!s || !text) return resolve();
+    s.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = pickVoice();
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'de-DE';
+    u.rate = J().rate || 1; u.pitch = J().pitch || 1;
+    const done = () => { clearTimeout(t); resolve(); };
+    const t = setTimeout(done, 3000 + text.length * 120);
+    u.onend = done; u.onerror = done;
+    s.speak(u);
+  });
+}
+
+let actx;
+function chime(up = true) {
+  if (!J().chime) return;
+  try {
+    actx ||= new AudioContext();
+    const t = actx.currentTime;
+    [0, 0.09].forEach((d, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine';
+      o.frequency.value = up ? [880, 1320][i] : [1320, 880][i];
+      g.gain.setValueAtTime(0, t + d);
+      g.gain.linearRampToValueAtTime(0.12, t + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + d + 0.25);
+      o.connect(g).connect(actx.destination);
+      o.start(t + d); o.stop(t + d + 0.3);
+    });
+  } catch { /* kein Ton */ }
+}
+
+// ---------------------------------------------------------------- Anzeige
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const title = () => (J().title || '').trim();
+const sir = (s) => (title() ? s.replace(/\{t\}/g, title()) : s.replace(/,? ?\{t\}/g, ''));
+
+let ov;
+function overlay(stage, said = '', answer = '') {
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.className = 'jv-ov';
+    ov.onclick = (e) => { if (e.target.closest('[data-jx]')) cancel(); };
+    document.body.appendChild(ov);
+  }
+  if (!stage) { ov.classList.remove('show'); return; }
+  const label = { listen: 'Ich höre …', think: 'Einen Moment …', speak: J().wake || 'Jarvis' }[stage];
+  ov.innerHTML = `<div class="jv-box ${stage}"><div class="jv-orb"><i></i><i></i><i></i></div>
+    <div class="jv-txt"><b>${label}</b>${said ? `<small>„${esc(said)}“</small>` : ''}${answer ? `<p>${esc(answer)}</p>` : ''}</div>
+    <button class="icon-btn" data-jx title="Abbrechen">${icon('x')}</button></div>`;
+  ov.classList.add('show');
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function renderPill() {
+  const b = document.getElementById('jarvisPill');
+  if (!b) return;
+  const on = J().enabled;
+  b.className = 'jv-pill' + (on ? ' on' : '') + (on && wakeErr ? ' err' : '') + (busy ? ' busy' : '');
+  b.innerHTML = `<span class="dot"></span>${esc(J().wake || 'Jarvis')}`;
+  b.title = !on ? 'Sprachassistent ist aus. Klicken zum Einschalten.'
+    : wakeErr ? 'Problem mit dem Mikrofon. Klicken für die Einstellungen.'
+      : `Mikrofon aktiv: Sag „${J().wake}“. Klicken zum Ausschalten, Rechtsklick für einen Befehl ohne Aktivierungswort.`;
+}
+
+// ---------------------------------------------------------------- Aktivierungswort
+function wakeWords() {
+  const w = (J().wake || 'Jarvis').trim();
+  return [w, 'Hey ' + w, 'Hallo ' + w, 'Okay ' + w, 'Hi ' + w];
+}
+export function restartWake() {
+  if (!isApp) { renderPill(); return; }
+  if (J().enabled) {
+    wakeErr = '';
+    // Empfindlichkeit 0..1 → noetige Sicherheit der Erkennung (hoch empfindlich = weniger streng)
+    const minConf = 0.75 - (J().sens ?? 0.5) * 0.5;
+    invoke('wake_start', { words: wakeWords(), minConf }).catch((e) => { wakeErr = String(e); });
+    wakeOn = true;
+  } else if (wakeOn) {
+    invoke('wake_stop'); wakeOn = false;
+  }
+  renderPill();
+}
+const resumeWake = () => { if (isApp && J().enabled) invoke('wake_pause', { paused: false }); };
+
+let cancelled = false;
+function cancel() {
+  cancelled = true;
+  window.speechSynthesis?.cancel();
+  overlay(null);
+}
+
+/** Ein Gespraech: zuhoeren, ausfuehren, antworten. */
+export async function converse({ greet = true } = {}) {
+  if (busy) return;
+  if (!isApp) { toast('Der Sprachassistent geht nur im Programm'); return; }
+  busy = true; cancelled = false; renderPill();
+  if (isApp) invoke('wake_pause', { paused: true });
+  try {
+    chime(true);
+    overlay('speak', '', '');
+    if (greet) await speak(sir(pick(['Ja, {t}?', 'Zu Diensten, {t}.', 'Ich höre, {t}.', 'Was darf es sein, {t}?'])));
+    if (cancelled) return;
+    overlay('listen');
+    let text = '';
+    try { text = (await invoke('voice_listen')).trim().replace(/[.!?]+$/, ''); } catch (e) { return listenError(e); }
+    if (cancelled) return;
+    if (!text) { overlay('speak', '', sir('Ich habe leider nichts verstanden, {t}.')); await speak(sir('Ich habe leider nichts verstanden, {t}.')); return; }
+    overlay('think', text);
+    const answer = (await local(text)) ?? (await ai(text));
+    if (cancelled) return;
+    overlay('speak', text, answer);
+    await speak(answer);
+    if (!cancelled) setTimeout(() => { if (!busy) overlay(null); }, 1800);
+  } finally {
+    busy = false; renderPill();
+    chime(false);
+    resumeWake();
+  }
+}
+
+function listenError(e) {
+  const err = String(e);
+  const msg = err.includes('PRIVACY') ? 'Bitte in Windows die Online-Spracherkennung einschalten. Ich öffne die Einstellung.'
+    : err.includes('MIC') ? 'Ich habe keinen Zugriff auf das Mikrofon. Bitte in den Windows-Datenschutz-Einstellungen erlauben.'
+      : err.includes('LANG') ? 'Für deine Windows-Sprache ist keine Spracherkennung installiert.' : 'Die Spracherkennung ist fehlgeschlagen.';
+  overlay('speak', '', msg);
+  toast(msg, true);
+  if (err.includes('PRIVACY')) invoke('launch', { target: 'ms-settings:privacy-speech', args: '' });
+  if (err.includes('MIC')) invoke('launch', { target: 'ms-settings:privacy-microphone', args: '' });
+  return speak(msg);
+}
+
+// ---------------------------------------------------------------- Eingebaute Befehle (ohne Internet/KI)
+const NUM = { ein: 1, eine: 1, einen: 1, einer: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12, fünfzehn: 15, zwanzig: 20, dreißig: 30, vierzig: 40, fünfzig: 50, sechzig: 60, hundert: 100, halbe: 0.5 };
+const num = (s) => (s == null ? NaN : /^\d+([.,]\d+)?$/.test(s) ? parseFloat(s.replace(',', '.')) : NUM[s.toLowerCase()] ?? NaN);
+const hm = (d) => `${d.getHours()} Uhr${d.getMinutes() ? ' ' + d.getMinutes() : ''}`;
+
+function weatherText(tomorrow) {
+  const w = state.weather;
+  if (!w?.current) return sir('Die Wetterdaten sind gerade nicht verfügbar, {t}.');
+  const city = settings.weather.city || 'draußen';
+  const d = w.daily, i = tomorrow ? 1 : 0;
+  const rain = d?.precipitation_probability_max?.[i];
+  const deg = (v) => { const r = Math.round(v); return r < 0 ? 'minus ' + -r : String(r); };
+  const max = deg(d?.temperature_2m_max?.[i]), min = deg(d?.temperature_2m_min?.[i]);
+  if (tomorrow) {
+    return `Morgen in ${city}: ${weatherInfo(d.weather_code[1]).t}, ${min} bis ${max} Grad${rain != null ? `, Regenrisiko ${rain} Prozent` : ''}.`;
+  }
+  const c = w.current;
+  const t = Math.round(c.temperature_2m);
+  let s = `In ${city} sind es ${t < 0 ? 'minus ' + -t : t} Grad, ${weatherInfo(c.weather_code, c.is_day).t}. Heute bis ${max} Grad`;
+  s += rain != null ? `, Regenrisiko ${rain} Prozent.` : '.';
+  if (t <= 3) s += sir(' Eine Jacke wäre klug, {t}.');
+  else if (rain >= 60) s += ' Ein Schirm wäre keine schlechte Idee.';
+  return s;
+}
+
+async function setVol(fn) {
+  const a = await invoke('audio_state').catch(() => null);
+  if (!a) return null;
+  const v = Math.max(0, Math.min(1, fn(a.volume)));
+  await invoke('set_volume', { level: v });
+  if (a.muted) await invoke('set_mute', { muted: false }).catch(() => {});
+  pollAudio();
+  return Math.round(v * 100);
+}
+
+async function local(raw) {
+  const t = raw.toLowerCase().replace(/[,]/g, '').replace(/^(bitte|hey|jarvis|kannst du|könntest du|würdest du)\s+/g, '').trim();
+  const ok = () => sir(pick(['Sehr wohl, {t}.', 'Erledigt, {t}.', 'Wird gemacht.', 'Selbstverständlich.']));
+  let m;
+
+  if (/^(danke|nichts|vergiss es|abbrechen|stopp?|schon gut|passt)\b/.test(t)) return sir(pick(['Gern geschehen, {t}.', 'Jederzeit.', 'Ich bin da, wenn Sie mich brauchen.']));
+  if (/(hör auf zuzuhören|geh schlafen|sprachassistent aus|mikrofon aus|ruhemodus)/.test(t)) {
+    J().enabled = false; saveSettings('jarvis'); restartWake();
+    return sir('Ich ziehe mich zurück, {t}. Zum Aufwecken bitte oben auf meinen Namen klicken.');
+  }
+
+  // Uhrzeit, Datum
+  if (/(wie spät|uhrzeit|wie viel uhr)/.test(t)) return `Es ist ${hm(new Date())}.`;
+  if (/(welcher tag|welches datum|den wievielten|datum)/.test(t)) return 'Heute ist ' + new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }) + '.';
+
+  // Wetter
+  if (/(wetter|temperatur|regnet|regen|wie warm|wie kalt|grad draußen|schirm|jacke)/.test(t)) return weatherText(/morgen/.test(t));
+
+  // Timer
+  if (/(timer|wecker|erinnere mich)/.test(t) && (m = t.match(/(\d+|[a-zäöüß]+)\s+(sekunden?|minuten?|stunden?)/))) {
+    const n = num(m[1]);
+    if (n > 0) {
+      const sec = Math.round(n * (m[2].startsWith('se') ? 1 : m[2].startsWith('st') ? 3600 : 60));
+      voiceTimer(sec);
+      const unit = m[2].startsWith('se') ? 'Sekunde' : m[2].startsWith('st') ? 'Stunde' : 'Minute';
+      return `Timer läuft: ${n === 0.5 ? 'eine halbe ' + unit : n === 1 ? 'eine ' + unit : n + ' ' + unit + 'n'}.`;
+    }
+  }
+  if (/timer (aus|stopp|stoppen|abbrechen|beenden)/.test(t)) return stopVoiceTimer() ? ok() : 'Es läuft gerade kein Timer.';
+
+  // Lautstaerke
+  if (/(lauter|lautstärke hoch|mehr lautstärke)/.test(t)) { const v = await setVol((x) => x + 0.1); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; }
+  if (/(leiser|lautstärke runter|weniger lautstärke)/.test(t)) { const v = await setVol((x) => x - 0.1); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; }
+  if ((m = t.match(/lautstärke (?:auf )?(\d+|[a-zäöüß]+)/))) { const n = num(m[1]); if (n >= 0) { const v = await setVol(() => n / 100); return `Lautstärke ${v} Prozent.`; } }
+  if (/(stumm|ton aus|mute)/.test(t)) { await invoke('set_mute', { muted: true }).catch(() => {}); pollAudio(); return ok(); }
+  if (/(ton an|ton wieder an|stummschaltung aus)/.test(t)) { await invoke('set_mute', { muted: false }).catch(() => {}); pollAudio(); return ok(); }
+
+  // Musik
+  if (/(nächste[rsn]? (lied|song|titel|track)|überspring|skip|nächstes)/.test(t)) { await mediaControl('next'); return ok(); }
+  if (/(vorherige[rsn]?|letzte[rsn]? (lied|song|titel)|zurück)/.test(t)) { await mediaControl('prev'); return ok(); }
+  if (/(pause|musik (aus|stopp|anhalten)|halt die musik|stopp die musik)/.test(t)) { if (state.media?.playing !== false) await mediaControl('toggle'); return ok(); }
+  if (/^(musik (an|weiter|fortsetzen)|weiter ?spielen|play|fortsetzen|mach musik an)$/.test(t)) { if (!state.media?.playing) await mediaControl('toggle'); return ok(); }
+  if (/(was läuft|welches lied|welcher song|was ist das für ein lied|was hör ich)/.test(t)) {
+    const md = state.media;
+    return md?.title ? `Das ist ${md.title}${md.artist ? ' von ' + md.artist : ''}.` : 'Gerade läuft keine Musik.';
+  }
+  if ((m = t.match(/^(?:spiel|spiele|spiel mal|play)\s+(.+?)(?:\s+(?:auf|bei|in|mit) spotify)?$/)) && !/^(league|valorant|lol|minecraft|fortnite)\b/.test(m[1])) {
+    const q = m[1].replace(/^(das lied|den song|das album|die playlist|musik von)\s+/, '');
+    if (SP.connected()) {
+      try {
+        const r = await SP.search(q);
+        const hit = /playlist/.test(m[1]) ? r.playlists[0] || r.tracks[0] : r.tracks[0] || r.playlists[0];
+        if (hit) { await SP.play(hit.uri); return `${hit.name}${hit.sub ? ' von ' + hit.sub : ''}.`; }
+      } catch { /* weiter */ }
+    }
+    await SP.openSearch(q);
+    return `Ich habe „${q}“ in Spotify gesucht.`;
+  }
+
+  // Fokus, Profile, Seiten
+  if (/fokus.*(an|ein|start)/.test(t)) { await setFocus(true, 25); return sir('Fokus-Modus aktiv. Ich halte Ihnen den Rücken frei, {t}.'); }
+  if (/fokus.*(aus|beenden|stopp)/.test(t)) { await setFocus(false); return 'Fokus-Modus beendet.'; }
+  if ((m = t.match(/(?:profil|modus)\s+(\S+)/)) && ctx.profile(m[1])) return ok();
+
+  // Websuche
+  if ((m = t.match(/^(?:such|suche|google|googel)(?: im internet)?(?: nach)?\s+(.+)$/))) {
+    invoke('launch', { target: 'https://www.google.com/search?q=' + encodeURIComponent(m[1]), args: '' });
+    return 'Hier sind die Ergebnisse.';
+  }
+
+  // Programme, Spiele, Seiten oeffnen
+  if ((m = t.match(/^(?:öffne|öffnen|starte|start|zeig mir|zeige|zeig|mach)\s+(.+?)(?:\s+(?:auf|an))?$/))) {
+    const name = m[1].replace(/^(das|die|den|mein|meine|meinen)\s+/, '');
+    if (ctx.page(name)) return ok();
+    const label = await ctx.open(name);
+    if (label) return sir(pick([`${label} startet, {t}.`, `Ich öffne ${label}.`]));
+    if (!J().apiKey) return `${name} habe ich auf diesem PC nicht gefunden.`;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- Claude (optional)
+async function ai(text) {
+  const key = (J().apiKey || '').trim();
+  if (!key) {
+    return sir('Dafür bräuchte ich einen Claude-Schlüssel in den Einstellungen, {t}. Musik, Timer, Wetter, Lautstärke und Programme starten klappen aber auch ohne.');
+  }
+  const now = new Date();
+  const w = state.weather?.current;
+  const md = state.media;
+  const who = settings.name || 'der Nutzer';
+  const system = `Du bist ${J().wake || 'Jarvis'}, ein KI-Butler, der im Windows-Homescreen von ${who} wohnt. `
+    + (title() ? `Sprich ${who} mit „${title()}“ an und sieze. ` : 'Sieze den Nutzer. ')
+    + 'Dein Stil: höflich, gelassen, loyal, mit trockenem, britisch angehauchtem Humor und gelegentlich einer feinen ironischen Bemerkung. '
+    + 'Deine Antworten werden laut vorgelesen: antworte auf Deutsch in höchstens drei kurzen Sätzen, ohne Markdown, Listen, Emojis oder Links. '
+    + 'Formuliere eigene Sätze, zitiere keine Filme oder Serien. Wenn du etwas nicht weißt oder nicht tun kannst (du kannst am PC selbst nichts ausführen), sag das ehrlich und kurz. '
+    + 'Für aktuelle Nachrichten oder Live-Daten hast du keinen Internetzugang.';
+  const context = `[Kontext: ${now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${hm(now)}`
+    + (w ? `; Wetter in ${settings.weather.city}: ${Math.round(w.temperature_2m)} °C, ${weatherInfo(w.weather_code, w.is_day).t}` : '')
+    + (md?.title ? `; es läuft: ${md.title}${md.artist ? ' von ' + md.artist : ''}` : '') + ']';
+  history.push({ role: 'user', content: `${context}\n${text}` });
+  while (history.length > 12) history.shift();
+  try {
+    const [status, body] = await invoke('http_request', {
+      method: 'POST',
+      url: 'https://api.anthropic.com/v1/messages',
+      headers: {
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-beta': 'server-side-fallback-2026-07-01',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 1500,
+        output_config: { effort: 'low' },
+        fallbacks: 'default',
+        system,
+        messages: history,
+      }),
+    });
+    const d = JSON.parse(body || '{}');
+    if (status === 401) { history.pop(); return 'Der Claude-Schlüssel wurde abgelehnt. Bitte in den Einstellungen prüfen.'; }
+    if (status === 429) { history.pop(); return 'Die Claude-API sagt, ich soll kurz durchatmen. Bitte gleich nochmal.'; }
+    if (status >= 400) { history.pop(); return d.error?.message?.includes('credit') ? 'Das Claude-Guthaben ist aufgebraucht.' : 'Claude ist gerade nicht erreichbar.'; }
+    if (d.stop_reason === 'refusal') { history.pop(); return 'Dazu möchte ich lieber nichts sagen.'; }
+    const answer = (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(' ').replace(/[*#_`]/g, '').trim();
+    if (!answer) { history.pop(); return 'Mir fehlen ausnahmsweise die Worte. Versuchen Sie es bitte noch einmal.'; }
+    history.push({ role: 'assistant', content: answer });
+    return answer;
+  } catch (e) {
+    history.pop();
+    return 'Ich erreiche Claude gerade nicht. Ist das Internet da?';
+  }
+}
+
+/** Einstellungen: Schluessel pruefen */
+export async function testKey(key) {
+  const [status, body] = await invoke('http_request', {
+    method: 'POST', url: 'https://api.anthropic.com/v1/messages',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 64, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Antworte nur mit: OK' }] }),
+  });
+  if (status < 400) return true;
+  let msg = 'HTTP ' + status;
+  try { msg = JSON.parse(body).error?.message || msg; } catch { /* leer */ }
+  throw new Error(msg);
+}
+
+// ---------------------------------------------------------------- Start
+export function initJarvis(c) {
+  ctx = { ...ctx, ...c };
+  const pill = document.getElementById('jarvisPill');
+  if (pill) {
+    pill.onclick = () => {
+      if (wakeErr && J().enabled) { c.settings?.('jarvis'); return; }
+      J().enabled = !J().enabled; saveSettings('jarvis'); restartWake();
+      toast(J().enabled ? `Sag „${J().wake}“, um mich zu rufen.` : 'Sprachassistent aus. Das Mikrofon hört nicht mehr zu.');
+    };
+    pill.oncontextmenu = (e) => { e.preventDefault(); converse({ greet: false }); };
+  }
+  listen('wake-word', () => converse());
+  listen('wake-error', (e) => {
+    wakeErr = String(e.payload || 'Fehler');
+    renderPill();
+    const m = wakeErr.includes('0x80045509') || wakeErr.includes('PRIVACY') ? 'Jarvis: Bitte in Windows „Online-Spracherkennung“ einschalten.'
+      : 'Jarvis kann das Mikrofon nicht nutzen. Details in den Einstellungen unter „Jarvis & Mikrofon“.';
+    toast(m, true);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); converse({ greet: false }); }
+  });
+  onSettings((k) => { if (k === 'jarvis') renderPill(); });
+  window.speechSynthesis?.addEventListener?.('voiceschanged', () => {});
+  restartWake();
+}
+export const wakeError = () => wakeErr;
+export { local as runCommand, overlay as _overlay };

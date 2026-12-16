@@ -5,6 +5,9 @@ import { settings, saveSettings, onSettings, WIDGETS, SIZES, uid } from './store
 import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, loadWeather, refreshDiscord } from './data.js';
 import { applyEffect, currentSeason, activeEffect, SEASONS } from './effects.js';
 import { WIDGET_IMPL, esc, weatherInfo, isoWeek } from './widgets.js';
+import { WIDGETS2 } from './widgets2.js';
+import { applyBackground } from './background.js';
+Object.assign(WIDGET_IMPL, WIDGETS2);
 import { initSettings, open as openSettingsModal, BACKGROUNDS, prettyKey } from './settings.js';
 import { toast } from './ui.js';
 
@@ -320,6 +323,7 @@ function addDroppedFiles(paths) {
 // ---------------------------------------------------------------- Start
 function init() {
   applyTheme();
+  applyBackground();
   renderUser();
   renderNav();
   initSettings(onChange);
@@ -405,7 +409,32 @@ function init() {
     onFileDrop(addDroppedFiles);
   }
   startPolling();
+  if (isApp && settings.autoUpdate) setTimeout(() => checkForUpdate(false), 8000);
 }
+
+// ---------------------------------------------------------------- Automatische Updates
+export async function checkForUpdate(manual) {
+  try {
+    const v = await invoke('check_update');
+    if (!v) { if (manual) toast('Du hast die neueste Version'); return null; }
+    const bar = document.createElement('div');
+    bar.className = 'update-bar';
+    bar.innerHTML = `${icon('download')} <span>Neue Version <b>${esc(v)}</b> ist da.</span><button class="btn small primary">Jetzt installieren</button><button class="icon-btn">${icon('x')}</button>`;
+    bar.querySelector('.btn').onclick = async () => {
+      bar.querySelector('span').textContent = 'Update wird geladen und installiert …';
+      bar.querySelector('.btn').disabled = true;
+      try { await invoke('install_update'); } catch (e) { toast('Update fehlgeschlagen: ' + e, true); bar.remove(); }
+    };
+    bar.querySelector('.icon-btn').onclick = () => bar.remove();
+    document.querySelector('.update-bar')?.remove();
+    $('#main').prepend(bar);
+    return v;
+  } catch (e) {
+    if (manual) toast('Update-Prüfung fehlgeschlagen (Internet?)', true);
+    return null;
+  }
+}
+window.__checkForUpdate = checkForUpdate;
 
 function onChange(key) {
   if (['accent', 'background', 'glass', 'scale', 'rightbar'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
@@ -413,6 +442,7 @@ function onChange(key) {
   if (key === 'layout') renderGrid();
   if (key === 'name' || key === 'brand') { renderUser(); renderHero(); }
   if (key === 'showSeconds') renderHero();
+  if (key === 'bg') applyBackground();
   if (key === 'fullscreen') { invoke('set_fullscreen', { fullscreen: settings.fullscreen }); $('#fsBtn').innerHTML = icon(settings.fullscreen ? 'shrink' : 'maximize'); }
 }
 

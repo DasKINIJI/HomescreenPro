@@ -4,6 +4,7 @@
 // Musiksteuerung, Spiele starten, Autostart, Tastenkuerzel).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod extras;
 mod media;
 mod sys;
 
@@ -17,6 +18,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 struct AppState {
     monitor: Mutex<sys::Monitor>,
+    net: Mutex<extras::NetMonitor>,
+    pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
 }
 
 fn show_main(app: &AppHandle) {
@@ -68,15 +71,25 @@ async fn media_control(action: String) -> bool {
 }
 
 #[tauri::command]
-async fn fetch_text(url: String) -> Result<String, String> {
+async fn fetch_text(
+    url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             return Err("Nur http(s)-Adressen sind erlaubt".to_string());
         }
-        let mut resp = ureq::get(&url)
-            .header("User-Agent", "Homescreen/1.0")
-            .call()
-            .map_err(|e| e.to_string())?;
+        let mut req = ureq::get(&url).header(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Homescreen/1.1",
+        );
+        for (k, v) in headers.unwrap_or_default() {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let mut resp = req.call().map_err(|e| match e {
+            ureq::Error::StatusCode(code) => format!("HTTP {code}"),
+            other => other.to_string(),
+        })?;
         resp.body_mut()
             .with_config()
             .limit(20 * 1024 * 1024)
@@ -140,6 +153,83 @@ fn split_args(s: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+#[tauri::command]
+fn net_stats(state: State<AppState>) -> extras::NetStats {
+    state.net.lock().unwrap().stats()
+}
+
+#[tauri::command]
+async fn ping(host: String) -> Option<f64> {
+    tauri::async_runtime::spawn_blocking(move || extras::ping(&host)).await.ok().flatten()
+}
+
+#[tauri::command]
+async fn temps() -> extras::Temps {
+    tauri::async_runtime::spawn_blocking(extras::temps).await.unwrap_or_default()
+}
+
+#[tauri::command]
+fn power(action: String) -> Result<(), String> {
+    extras::power(&action)
+}
+
+#[tauri::command]
+async fn audio_state() -> Option<extras::AudioState> {
+    tauri::async_runtime::spawn_blocking(extras::audio_state).await.ok().flatten()
+}
+
+#[tauri::command]
+async fn set_volume(level: f32) -> bool {
+    tauri::async_runtime::spawn_blocking(move || extras::set_volume(level)).await.unwrap_or(false)
+}
+
+#[tauri::command]
+async fn set_mute(mute: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || extras::set_mute(mute)).await.unwrap_or(false)
+}
+
+#[tauri::command]
+async fn set_audio_device(id: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || extras::set_audio_device(&id)).await.unwrap_or(false)
+}
+
+#[tauri::command]
+fn show_window(app: AppHandle) {
+    show_main(&app);
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Sucht auf GitHub nach einer neuen Version. Gibt die Versionsnummer zurueck oder nichts.
+#[tauri::command]
+async fn check_update(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
+    let version = update.as_ref().map(|u| u.version.clone());
+    *state.pending_update.lock().unwrap() = update;
+    Ok(version)
+}
+
+/// Laedt das gefundene Update herunter, installiert es und startet neu.
+#[tauri::command]
+async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let update = state.pending_update.lock().unwrap().take();
+    let Some(update) = update else { return Err("Kein Update gefunden".into()) };
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
 }
 
 #[tauri::command]
@@ -261,6 +351,7 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
@@ -276,6 +367,8 @@ fn main() {
         )
         .manage(AppState {
             monitor: Mutex::new(sys::Monitor::new()),
+            net: Mutex::new(extras::NetMonitor::new()),
+            pending_update: Mutex::new(None),
         })
         .setup(|app| {
             // Symbol unten rechts in der Taskleiste (neben der Uhr)
@@ -333,6 +426,18 @@ fn main() {
             set_fullscreen,
             move_to_monitor,
             minimize_window,
+            net_stats,
+            ping,
+            temps,
+            power,
+            audio_state,
+            set_volume,
+            set_mute,
+            set_audio_device,
+            show_window,
+            app_version,
+            check_update,
+            install_update,
             hide_window,
             quit_app
         ])

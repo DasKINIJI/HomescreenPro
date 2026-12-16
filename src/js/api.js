@@ -55,8 +55,15 @@ function mock(cmd, args) {
         playing: true, position: 83 + ((Date.now() - t0) / 1000), duration: 258, thumbnail: null,
       };
     case 'media_control': return true;
+    case 'net_stats': return { down: 2.4e6 * Math.random(), up: 3e5 * Math.random(), total_down: 8e9, total_up: 1e9 };
+    case 'ping': return 14 + Math.random() * 8;
+    case 'temps': return { cpu: 52 + Math.random() * 4, gpu: 61 + Math.random() * 3, gpu_name: 'NVIDIA GeForce RTX 4070' };
+    case 'audio_state': return { volume: 0.42, muted: false, devices: [{ id: 'a', name: 'Lautsprecher (Realtek)', default: true }, { id: 'b', name: 'Headset (HyperX Cloud II)', default: false }] };
+    case 'set_volume': case 'set_mute': case 'set_audio_device': return true;
+    case 'app_version': return '1.1.0';
+    case 'check_update': return null;
     case 'process_running': return args.names.map((n) => /discord|steam/i.test(n));
-    case 'fetch_text': return fetch(args.url).then((r) => {
+    case 'fetch_text': if (/riotgames|decapi|youtube/.test(args.url)) return Promise.reject(new Error('Vorschau')); return fetch(args.url).then((r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     });

@@ -197,8 +197,11 @@ export const WIDGET_IMPL = {
         const ramPct = (s.ram_used / s.ram_total) * 100;
         setStat('cpu', s.cpu, `${Math.round(s.cpu)}<small>%</small>`, `${esc(s.cpu_name || 'CPU')} · ${s.cores} Threads`);
         setStat('ram', ramPct, `${GB(s.ram_used)}<small>/ ${GB(s.ram_total)} GB</small>`, `${Math.round(ramPct)} % belegt`);
-        if (s.gpu == null) setStat('gpu', 0, '–', 'nicht verfügbar');
-        else setStat('gpu', s.gpu, `${Math.round(s.gpu)}<small>%</small>`, '3D-Auslastung');
+        const T = state.temps || {};
+        const tc = (v) => (v == null ? '' : ` · <span style="color:${v > 85 ? 'var(--bad)' : v > 70 ? 'var(--warn)' : 'var(--good)'}">${Math.round(v)} °C</span>`);
+        if (T.cpu != null) body.querySelector('[data-k="cpu"] .sub').innerHTML += tc(T.cpu);
+        if (s.gpu == null) setStat('gpu', 0, '–', 'nicht verfügbar' + tc(T.gpu));
+        else setStat('gpu', s.gpu, `${Math.round(s.gpu)}<small>%</small>`, `${esc(T.gpu_name || '3D-Auslastung')}${tc(T.gpu)}`);
         const up = s.uptime; body.querySelector('.up').textContent = `PC läuft seit ${Math.floor(up / 3600)} h ${pad(Math.floor((up % 3600) / 60))} min`;
 
         const hist = state.statsHistory;

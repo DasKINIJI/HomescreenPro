@@ -3,7 +3,8 @@ import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings } from './store.js';
 import { EFFECTS } from './effects.js';
-import { searchCity, loadWeather, loadIcs, refreshDiscord } from './data.js';
+import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS } from './data.js';
+import { saveBgFile, applyBackground } from './background.js';
 import { toast, setSettingsOpener } from './ui.js';
 import { esc } from './widgets.js';
 
@@ -40,6 +41,9 @@ const TABS = {
   games: { name: 'Spiele', icon: 'gamepad' },
   calendar: { name: 'Kalender', icon: 'calendar' },
   discord: { name: 'Discord & Spotify', icon: 'chat' },
+  league: { name: 'League of Legends', icon: 'trophy' },
+  streams: { name: 'Live-Streams', icon: 'tv' },
+  updates: { name: 'Updates', icon: 'refresh' },
   backup: { name: 'Sicherung', icon: 'download' },
 };
 
@@ -52,7 +56,7 @@ export function initSettings(apply) {
   modal.innerHTML = `<div class="modal-box">
     <nav class="modal-nav"><h2>Einstellungen</h2>
       ${Object.entries(TABS).map(([k, t]) => `<button data-tab="${k}">${icon(t.icon)} ${t.name}</button>`).join('')}
-      <div class="ver">Homescreen 1.0.2</div></nav>
+      <div class="ver">Homescreen</div></nav>
     <div class="modal-content"></div></div>`;
   content = modal.querySelector('.modal-content');
   modal.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
@@ -87,6 +91,7 @@ function show(tab) {
         + row('Vollbild', 'Deckt auch die Taskleiste ab. Aus = normales, maximiertes Fenster.', sw('fullscreen', settings.fullscreen))
         + row('Sekunden in der großen Uhr', '', sw('showSeconds', settings.showSeconds))
         + row('Rechte Leiste „Heute“', 'Zeigt Termine, Wetter und Discord am rechten Rand.', sw('rightbar', settings.rightbar))
+        + row('Ping-Ziel', 'Server, zu dem das Netzwerk-Widget den Ping misst. Standard: 1.1.1.1', `<input class="input" data-text="pingHost" value="${esc(settings.pingHost)}">`)
         + row('Programm beenden', 'Schließt den Homescreen komplett (das Fenster-X versteckt ihn nur).', `<button class="btn danger" id="quit">${icon('power')} Beenden</button>`);
       break;
     case 'widgets':
@@ -112,6 +117,11 @@ function show(tab) {
               <b>${b.name}</b></button>`).join('')}</div>
           <div class="section-label">Darstellung</div>`
         + row('Glas-Effekt', 'Karten leicht durchsichtig mit Unschärfe.', sw('glass', settings.glass))
+        + `<div class="section-label">Eigenes Hintergrundbild oder -video</div>`
+        + row('Hintergrund', 'Ein Bild (JPG/PNG/GIF) oder Video (MP4/WebM) von deinem PC. Videos laufen ohne Ton.',
+          `<div style="display:flex;gap:6px"><label class="btn small">${icon('image')} Datei wählen<input type="file" id="bgFile" accept="image/*,video/*" hidden></label>${settings.bg.mode !== 'none' ? `<button class="btn small danger" id="bgOff">Entfernen</button>` : ''}</div>`)
+        + row('Oder Bild-Link', 'Adresse eines Bildes aus dem Internet (https://…).', `<input class="input" id="bgUrl" value="${esc(settings.bg.mode === 'url' ? settings.bg.url : '')}" placeholder="https://…">`)
+        + row('Abdunkeln', 'Damit die Widgets gut lesbar bleiben. Tipp: Glas-Effekt einschalten.', `<input type="range" min="0" max="90" step="5" id="bgDim" value="${settings.bg.dim}">`)
         + row('Größe der Oberfläche', 'Schrift und Abstände größer oder kleiner.', `<input type="range" min="0.85" max="1.25" step="0.05" data-range="scale" value="${settings.scale}">`);
       break;
     case 'effects':
@@ -170,6 +180,35 @@ function show(tab) {
             Hinweis: Discord erlaubt fremden Programmen keinen Zugriff auf deine private Freundesliste. Der Server-Weg ist der offizielle und sichere.</div>
           <div class="section-label">Spotify</div>
           <div class="help">Hier musst du <b>nichts einrichten</b>. Der Homescreen liest den aktuellen Song über die Windows-Mediensteuerung aus (dieselbe, die beim Drücken der Lautstärketasten erscheint). Starte einfach Musik in der Spotify-App. Play/Pause/Weiter funktionieren auch, und andere Player (z. B. YouTube im Browser) werden ebenfalls erkannt.</div>`;
+      break;
+    case 'league':
+      html = head('League of Legends', 'Rang, Winrate und letzte Spiele über die offizielle Riot-Schnittstelle.')
+        + row('Riot-ID', 'Dein Name mit Tag, wie im Client oben rechts, z. B. Name#EUW', `<input class="input" id="riotId" value="${esc(settings.riot.riotId)}" placeholder="Name#TAG">`)
+        + row('Region', '', `<select id="riotRegion">${Object.entries(RIOT_REGIONS).map(([k, v]) => `<option value="${k}" ${settings.riot.region === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`)
+        + row('Riot-API-Schlüssel', 'Beginnt mit RGAPI-', `<input class="input" id="riotKey" value="${esc(settings.riot.apiKey)}" placeholder="RGAPI-…" type="password">`)
+        + `<div class="add-row" style="margin-top:6px"><button class="btn small primary" id="riotSave">${icon('check')} Speichern & laden</button></div>
+          <div class="help"><b>So bekommst du den kostenlosen Schlüssel (2 Minuten):</b><br>
+            1. Öffne <code>developer.riotgames.com</code> und melde dich mit deinem normalen Riot-Konto an.<br>
+            2. Auf der Startseite steht <b>„Development API Key“</b>. Klick auf <b>„Regenerate API Key“</b> und dann auf <b>Kopieren</b>.<br>
+            3. Hier einfügen und speichern.<br>
+            <b>Wichtig:</b> Dieser Test-Schlüssel läuft nach <b>24 Stunden</b> ab. Wenn das Widget „Schlüssel abgelaufen“ meldet, holst du dir dort einfach einen neuen.
+            Einen dauerhaften Schlüssel kannst du bei Riot als „Personal API Key“ beantragen (Formular auf derselben Seite, Prüfung dauert ein paar Tage).<br>
+            Das ist sicher: Der Homescreen liest nur öffentliche Daten von Riots Servern und greift nicht auf das Spiel zu.</div>`;
+      break;
+    case 'streams':
+      html = head('Live-Streams', 'Zeigt an, wer von deinen Streamern gerade live ist. Ohne Anmeldung.')
+        + `${settings.streamers.map((u, i) => `<div class="add-row" style="margin-bottom:6px"><input class="grow" data-st="${i}" value="${esc(u)}"><button class="icon-btn" data-stdel="${i}">${icon('trash')}</button></div>`).join('')}
+          <div class="add-row"><input class="grow" id="stNew" placeholder="Twitch-Name, z. B. papaplatte, oder YouTube: @handle"><button class="btn small primary" id="stAdd">${icon('plus')} Hinzufügen</button></div>
+          <div class="help"><b>Twitch:</b> einfach den Kanalnamen eintragen (aus <code>twitch.tv/NAME</code>).<br>
+            <b>YouTube:</b> mit @ eintragen, z. B. <code>@MrBeast</code> (aus <code>youtube.com/@NAME</code>).<br>
+            Wird alle 3 Minuten geprüft. Ein Klick auf einen Streamer öffnet den Stream im Browser.</div>`;
+      break;
+    case 'updates':
+      html = head('Updates', 'Neue Versionen werden von GitHub geladen und mit einem Klick installiert.')
+        + row('Installierte Version', '', `<b id="appVer">…</b>`)
+        + row('Automatisch nach Updates suchen', 'Beim Start prüfen und oben einen Hinweis zeigen.', sw('autoUpdate', settings.autoUpdate))
+        + row('Jetzt prüfen', '', `<button class="btn" id="updNow">${icon('refresh')} Nach Updates suchen</button>`)
+        + `<div class="help">Updates kommen aus <code>github.com/Halgoo/homescreenpro</code> und sind digital signiert. Nur echte Updates von dort werden installiert. Deine Einstellungen, Notizen und Termine bleiben erhalten.</div>`;
       break;
     case 'backup':
       html = head('Sicherung', 'Alle Einstellungen, Notizen und Termine als Datei sichern oder wiederherstellen.')
@@ -303,6 +342,42 @@ function bind(tab) {
   if (tab === 'discord') {
     const inp = content.querySelector('[data-text="discordServer"]');
     inp.onchange = () => refreshDiscord();
+  }
+
+  if (tab === 'design') {
+    $('#bgFile').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      if (f.size > 300 * 1024 * 1024) return toast('Datei ist zu groß (max. 300 MB)', true);
+      try { await saveBgFile(f); settings.bg = { ...settings.bg, mode: 'file', url: '' }; saveSettings('bg'); applyBackground(); toast('Hintergrund gesetzt'); show('design'); }
+      catch { toast('Datei konnte nicht gespeichert werden', true); }
+    };
+    const off = $('#bgOff'); if (off) off.onclick = () => { settings.bg = { ...settings.bg, mode: 'none', url: '' }; saveSettings('bg'); applyBackground(); show('design'); };
+    $('#bgUrl').onchange = (e) => { const v = e.target.value.trim(); settings.bg = { ...settings.bg, mode: v ? 'url' : 'none', url: v }; saveSettings('bg'); applyBackground(); };
+    $('#bgDim').oninput = (e) => { settings.bg.dim = +e.target.value; saveSettings('bg'); const d = document.querySelector('#bgMedia .dim'); if (d) d.style.opacity = settings.bg.dim / 100; };
+  }
+
+  if (tab === 'league') {
+    $('#riotSave').onclick = () => {
+      settings.riot = { riotId: $('#riotId').value.trim(), region: $('#riotRegion').value, apiKey: $('#riotKey').value.trim() };
+      saveSettings('riot'); loadLeague(); toast('Gespeichert, Daten werden geladen …');
+    };
+  }
+
+  if (tab === 'streams') {
+    $$('[data-st]').forEach((el) => (el.onchange = () => { settings.streamers[+el.dataset.st] = el.value.trim(); saveSettings('streams'); loadStreams(); }));
+    $$('[data-stdel]').forEach((el) => (el.onclick = () => { settings.streamers.splice(+el.dataset.stdel, 1); saveSettings('streams'); loadStreams(); show('streams'); }));
+    const add = () => { const v = $('#stNew').value.trim(); if (!v) return; settings.streamers.push(v); saveSettings('streams'); loadStreams(); show('streams'); };
+    $('#stAdd').onclick = add;
+    $('#stNew').onkeydown = (e) => { if (e.key === 'Enter') add(); };
+  }
+
+  if (tab === 'updates') {
+    invoke('app_version').then((v) => ($('#appVer').textContent = v || '–'));
+    $('#updNow').onclick = async () => {
+      if (!isApp) return toast('Nur im Programm verfügbar');
+      const v = await window.__checkForUpdate?.(true);
+      if (v) close();
+    };
   }
 
   if (tab === 'backup') {

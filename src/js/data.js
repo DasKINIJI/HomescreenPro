@@ -1,12 +1,14 @@
 // Holt regelmaessig Daten (System, Musik, Wetter, Discord, Online-Kalender)
 // und verteilt sie an die Widgets.
 import { invoke, fetchJson, fetchText } from './api.js';
-import { settings, events as localEvents } from './store.js';
+import { settings, events as localEvents, playtime, savePlaytime } from './store.js';
 
 const subs = {};
 export const state = {
   stats: null, statsHistory: [], media: null, weather: null, weatherError: null,
   discord: { running: false, server: null, error: null }, icsEvents: [], icsError: null, running: {},
+  net: null, netHistory: [], ping: null, pingHistory: [], temps: null, audio: null,
+  league: null, leagueError: null, leagueLoading: false, streams: [],
 };
 
 export function on(topic, fn) {
@@ -64,13 +66,29 @@ export async function searchCity(name) {
   return r.results || [];
 }
 
+const procNames = (g) => (g.process || '').split(',').map((x) => x.trim()).filter(Boolean);
+let lastTrack = Date.now();
+
 async function pollDiscord() {
-  const games = settings.games.filter((g) => g.process);
-  const names = ['Discord.exe', ...games.map((g) => g.process)];
+  const games = settings.games.filter((g) => procNames(g).length);
+  const names = ['Discord.exe'];
+  const ranges = games.map((g) => { const st = names.length; names.push(...procNames(g)); return [st, names.length]; });
   try {
     const res = await invoke('process_running', { names });
     state.discord.running = !!res?.[0];
-    games.forEach((g, i) => { state.running[g.id] = !!res?.[i + 1]; });
+    games.forEach((g, i) => { state.running[g.id] = res.slice(ranges[i][0], ranges[i][1]).some(Boolean); });
+    // Spielzeit mitzaehlen (nur Luecken bis 2 Minuten, sonst war der PC aus/im Ruhezustand)
+    const now = Date.now();
+    const gap = (now - lastTrack) / 1000;
+    lastTrack = now;
+    if (gap > 0 && gap < 120) {
+      const k = dayKey(new Date());
+      let changed = false;
+      for (const g of games) {
+        if (state.running[g.id]) { (playtime[k] ||= {})[g.id] = (playtime[k][g.id] || 0) + gap; changed = true; }
+      }
+      if (changed) { savePlaytime(); emit('playtime'); }
+    }
   } catch { /* ignorieren */ }
   if (settings.discordServer) {
     try {
@@ -174,10 +192,112 @@ export function eventsOn(day) {
 export const pad = (n) => String(n).padStart(2, '0');
 export const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
+// ---------- Netzwerk, Ping, Temperaturen, Audio ----------
+async function pollNet() {
+  try {
+    state.net = await invoke('net_stats');
+    if (state.net) { state.netHistory.push(state.net); if (state.netHistory.length > 60) state.netHistory.shift(); }
+    emit('net');
+  } catch { /* ignorieren */ }
+}
+async function pollPing() {
+  try {
+    state.ping = await invoke('ping', { host: settings.pingHost || '1.1.1.1' });
+    state.pingHistory.push(state.ping); if (state.pingHistory.length > 60) state.pingHistory.shift();
+    emit('net');
+  } catch { /* ignorieren */ }
+}
+async function pollTemps() {
+  try { state.temps = await invoke('temps'); emit('stats'); } catch { /* ignorieren */ }
+}
+export async function pollAudio() {
+  try { state.audio = await invoke('audio_state'); emit('audio'); } catch { /* ignorieren */ }
+}
+
+// ---------- League of Legends (offizielle Riot-API) ----------
+const RIOT_ROUTING = { euw1: 'europe', eun1: 'europe', tr1: 'europe', ru: 'europe', na1: 'americas', br1: 'americas', la1: 'americas', la2: 'americas', kr: 'asia', jp1: 'asia', oc1: 'sea' };
+export const RIOT_REGIONS = { euw1: 'EU West', eun1: 'EU Nordic & East', na1: 'Nordamerika', tr1: 'Türkei', kr: 'Korea', br1: 'Brasilien', oc1: 'Ozeanien' };
+async function riot(url) {
+  return JSON.parse(await invoke('fetch_text', { url, headers: { 'X-Riot-Token': settings.riot.apiKey.trim() } }));
+}
+export async function loadLeague() {
+  const r = settings.riot;
+  if (!r.riotId || !r.apiKey) { state.league = null; state.leagueError = null; emit('league'); return; }
+  const [name, tag] = r.riotId.split('#').map((x) => x.trim());
+  if (!tag) { state.leagueError = 'Riot-ID bitte mit # angeben, z. B. Name#EUW'; emit('league'); return; }
+  const route = RIOT_ROUTING[r.region] || 'europe';
+  state.leagueLoading = true; emit('league');
+  try {
+    const acc = await riot(`https://${route}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`);
+    const [summ, entries, ids, versions] = await Promise.all([
+      riot(`https://${r.region}.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/${acc.puuid}`),
+      riot(`https://${r.region}.api.riotgames.com/lol/league/v4/entries/by-puuid/${acc.puuid}`),
+      riot(`https://${route}.api.riotgames.com/lol/match/v5/matches/by-puuid/${acc.puuid}/ids?start=0&count=8`),
+      invoke('fetch_text', { url: 'https://ddragon.leagueoflegends.com/api/versions.json' }).then(JSON.parse).catch(() => ['15.1.1']),
+    ]);
+    const matches = [];
+    for (const id of ids) {
+      try {
+        const m = await riot(`https://${route}.api.riotgames.com/lol/match/v5/matches/${id}`);
+        const p = m.info.participants.find((x) => x.puuid === acc.puuid);
+        if (p) matches.push({ champ: p.championName, k: p.kills, d: p.deaths, a: p.assists, win: p.win, queue: m.info.queueId, end: m.info.gameEndTimestamp || m.info.gameCreation, dur: m.info.gameDuration });
+      } catch { /* einzelnes Spiel ueberspringen */ }
+    }
+    state.league = { name: acc.gameName, tag: acc.tagLine, level: summ.summonerLevel, icon: summ.profileIconId, ver: versions[0], entries, matches };
+    state.leagueError = null;
+  } catch (e) {
+    const msg = String(e);
+    state.leagueError = /HTTP 40[13]/.test(msg) ? 'API-Schlüssel ungültig oder abgelaufen. Neuen Schlüssel in den Einstellungen eintragen.'
+      : /HTTP 404/.test(msg) ? 'Riot-ID nicht gefunden. Schreibweise und Region prüfen.'
+      : /HTTP 429/.test(msg) ? 'Zu viele Anfragen, gleich nochmal versuchen.' : 'Riot-Server nicht erreichbar.';
+  }
+  state.leagueLoading = false;
+  emit('league');
+}
+
+// ---------- Twitch / YouTube live ----------
+export async function loadStreams() {
+  const out = [];
+  for (const raw of settings.streamers) {
+    const s = raw.trim(); if (!s) continue;
+    const yt = /youtube|^@/i.test(s);
+    const name = s.replace(/^https?:\/\/(www\.)?(twitch\.tv|youtube\.com)\//i, '').replace(/\/.*$/, '');
+    const item = { name, platform: yt ? 'YouTube' : 'Twitch', live: false, title: '', game: '', url: '' };
+    try {
+      if (yt) {
+        const handle = name.startsWith('@') ? name : '@' + name;
+        item.url = `https://www.youtube.com/${handle}/live`;
+        const html = await invoke('fetch_text', { url: item.url, headers: { Cookie: 'SOCS=CAI; CONSENT=YES+1', 'Accept-Language': 'de-DE' } });
+        item.live = /"isLiveNow":true/.test(html) || /"isLive":true/.test(html);
+        item.title = (html.match(/<meta name="title" content="([^"]*)"/) || [])[1] || '';
+      } else {
+        item.url = `https://www.twitch.tv/${name}`;
+        const up = await invoke('fetch_text', { url: `https://decapi.me/twitch/uptime/${encodeURIComponent(name)}` });
+        item.live = !/offline|not found|error/i.test(up);
+        item.uptime = item.live ? up.replace(/, \d+ seconds?/, '') : '';
+        if (item.live) {
+          item.title = await invoke('fetch_text', { url: `https://decapi.me/twitch/title/${encodeURIComponent(name)}` }).catch(() => '');
+          item.game = await invoke('fetch_text', { url: `https://decapi.me/twitch/game/${encodeURIComponent(name)}` }).catch(() => '');
+        }
+      }
+    } catch { item.error = true; }
+    out.push(item);
+  }
+  state.streams = out;
+  emit('streams');
+}
+
 // ---------- Start ----------
 const timers = [];
 export function startPolling() {
   pollStats(); pollMedia(); loadWeather(); pollDiscord(); loadIcs();
+  pollNet(); pollPing(); pollTemps(); pollAudio(); loadLeague(); loadStreams();
+  timers.push(setInterval(pollNet, 2000));
+  timers.push(setInterval(pollPing, 5000));
+  timers.push(setInterval(pollTemps, 10000));
+  timers.push(setInterval(pollAudio, 5000));
+  timers.push(setInterval(loadLeague, 10 * 60 * 1000));
+  timers.push(setInterval(loadStreams, 3 * 60 * 1000));
   timers.push(setInterval(pollStats, 2000));
   timers.push(setInterval(pollMedia, 2000));
   timers.push(setInterval(pollDiscord, 15000));

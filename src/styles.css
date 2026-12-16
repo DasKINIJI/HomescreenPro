@@ -488,3 +488,109 @@ input[type=range] { accent-color: var(--accent); width: 220px; }
 .win-ctrl { display: flex; gap: 2px; border: 1px solid var(--line-2); background: var(--card-2); border-radius: 8px; padding: 3px; }
 .win-ctrl .icon-btn { width: 34px; height: 34px; }
 .win-ctrl .icon-btn .i { width: 17px; height: 17px; }
+
+/* ============ Eigener Hintergrund ============ */
+#bgMedia { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+#bgMedia img, #bgMedia video { width: 100%; height: 100%; object-fit: cover; }
+#bgMedia .dim { position: absolute; inset: 0; background: var(--bg); }
+body.has-bg .app { position: relative; z-index: 1; }
+body.has-bg .sidebar { background: rgba(11, 11, 14, .72); backdrop-filter: blur(18px); }
+body.has-bg .rightbar { background: rgba(8, 8, 10, .35); }
+
+/* ============ Update-Hinweis ============ */
+.update-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; padding: 10px 14px; border-radius: 10px; background: rgba(var(--accent-rgb), .15); border: 1px solid rgba(var(--accent-rgb), .5); }
+.update-bar .icon-btn { margin-left: 0; }
+.update-bar > span { flex: 1; }
+
+/* ============ Wecker-Fenster ============ */
+.alarm-pop { position: fixed; inset: 0; z-index: 130; display: grid; place-items: center; background: rgba(0,0,0,.6); backdrop-filter: blur(8px); }
+.alarm-box { background: var(--card-2); border: 1px solid var(--accent); border-radius: 16px; padding: 30px 40px; text-align: center; box-shadow: 0 0 60px rgba(var(--accent-rgb), .4); animation: pop .3s ease; }
+.alarm-box .i { width: 48px; height: 48px; color: var(--accent-2); animation: shake .5s ease-in-out infinite alternate; }
+.alarm-box h2 { margin: 12px 0 6px; font-size: 26px; }
+.alarm-box p { color: var(--muted); margin: 0 0 18px; }
+@keyframes pop { from { transform: scale(.85); opacity: 0; } }
+@keyframes shake { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
+
+/* ============ League ============ */
+.lol-top { display: flex; align-items: center; gap: 12px; }
+.lol-icon { width: 48px; height: 48px; border-radius: 50%; border: 2px solid #c8aa6e; }
+.lol-ranks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.lol-rank { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.lol-rank .emblem { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #111; background: radial-gradient(circle at 35% 30%, #fff8, var(--tc)); box-shadow: 0 0 14px color-mix(in srgb, var(--tc) 50%, transparent); flex: none; }
+.lol-rank small { display: block; font-size: 11px; color: var(--muted); }
+.lol-rank b { display: block; font-size: 14px; }
+.lol-rank span { font-size: 11.5px; color: var(--muted); font-family: var(--mono); }
+.lol-matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 6px; margin-top: 12px; }
+.lol-m { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); border-bottom: 3px solid var(--bad); }
+.lol-m.win { border-bottom-color: var(--good); }
+.lol-m img { width: 36px; height: 36px; border-radius: 6px; }
+.lol-m b { font-family: var(--mono); font-size: 12px; margin-top: 4px; }
+.lol-m small { font-size: 10px; color: var(--muted); white-space: nowrap; }
+
+/* ============ Spielzeit ============ */
+.pt-total { font-family: var(--mono); font-size: 26px; font-weight: 700; margin-bottom: 12px; }
+.pt-total small { display: block; font-family: var(--font); font-size: 12px; color: var(--muted); font-weight: 400; }
+.pt-row { display: grid; grid-template-columns: minmax(0, 1.2fr) 1fr auto; gap: 10px; align-items: center; font-size: 12.5px; padding: 5px 0; }
+.pt-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pt-bar { height: 6px; background: #1b1b22; border-radius: 6px; overflow: hidden; }
+.pt-bar i { display: block; height: 100%; border-radius: 6px; }
+.pt-val { font-family: var(--mono); color: var(--muted); font-size: 11.5px; }
+
+/* ============ To-do ============ */
+.todos { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; max-height: 260px; }
+.todo { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.todo:hover { background: rgba(255,255,255,.03); }
+.todo input { display: none; }
+.todo .box { width: 18px; height: 18px; border-radius: 5px; border: 2px solid var(--line-2); display: grid; place-items: center; flex: none; }
+.todo .box .i { width: 12px; height: 12px; opacity: 0; color: #fff; }
+.todo.done .box { background: var(--accent); border-color: var(--accent); }
+.todo.done .box .i { opacity: 1; }
+.todo .tx { flex: 1; min-width: 0; font-size: 13px; }
+.todo.done .tx { text-decoration: line-through; color: var(--dim); }
+.todo .icon-btn { opacity: 0; width: 24px; height: 24px; }
+.todo:hover .icon-btn { opacity: 1; }
+
+/* ============ Timer ============ */
+.tm-big { font-family: var(--mono); font-size: 46px; font-weight: 700; text-align: center; letter-spacing: -1px; margin-top: 6px; }
+.tm-sub { text-align: center; color: var(--accent-2); font-size: 12.5px; min-height: 16px; }
+.tm-presets { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.alarms { display: flex; flex-direction: column; gap: 6px; }
+.alarm-row { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.alarm-row b { font-family: var(--mono); font-size: 18px; }
+.alarm-row span { flex: 1; color: var(--muted); font-size: 12.5px; }
+
+/* ============ Netzwerk ============ */
+.net-ping { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.net-ping .val { font-family: var(--mono); font-size: 38px; font-weight: 700; }
+.net-ping small { color: var(--muted); }
+.net-ping .host { margin-left: auto; font-size: 11.5px; color: var(--dim); font-family: var(--mono); }
+.spark { width: 100%; height: 30px; display: block; }
+.spark-wrap { margin: 4px 0 12px; }
+.net-rates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.net-rates > div { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.net-rates .i { width: 14px; height: 14px; color: var(--muted); }
+.net-rates b { font-family: var(--mono); font-size: 20px; margin-left: 4px; }
+.net-rates small { display: block; color: var(--muted); font-size: 11px; margin: 2px 0 6px; }
+
+/* ============ Schnellaktionen ============ */
+.vol-row { display: flex; align-items: center; gap: 10px; }
+.vol-row input { flex: 1; width: auto; }
+.vol-val { font-family: var(--mono); width: 30px; text-align: right; }
+.q-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.q-btn { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font-size: 12.5px; text-align: left; }
+.q-btn:hover { border-color: var(--accent); }
+.q-btn.danger .i { color: var(--bad); }
+.q-btn.armed { border-color: var(--bad); background: rgba(248,113,113,.12); }
+
+/* ============ Live-Streams ============ */
+.streams { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.stream { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); text-align: left; min-width: 0; opacity: .6; }
+.stream.live { opacity: 1; border-color: rgba(239, 68, 68, .5); }
+.stream .plat { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; font-weight: 800; font-size: 11px; flex: none; }
+.stream .plat.Twitch { background: #9146ff; }
+.stream .plat.YouTube { background: #ff0033; }
+.st-txt { min-width: 0; flex: 1; }
+.st-txt b { display: block; font-size: 13px; }
+.st-txt small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-badge { font-size: 10px; font-weight: 800; color: #fff; background: #ef4444; border-radius: 4px; padding: 2px 6px; white-space: nowrap; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .55; } }

@@ -151,6 +151,7 @@ function show(tab) {
       html = head('Jarvis & Mikrofon', 'Dein Sprachassistent: Sag „' + esc(j.wake || 'Jarvis') + '“ und gib einen Befehl, zum Beispiel „Wie wird das Wetter?“, „Timer 10 Minuten“, „Nächstes Lied“, „Lauter“ oder „Öffne Discord“.')
         + `<div class="section-label">KI-Sprachpaket (empfohlen)</div>
           <div class="sp-pack" id="spPack"><div class="muted">Wird geprüft …</div></div>`
+        + `<div class="add-row" style="margin-top:6px"><button class="btn small" id="spDiag">${icon('copy')} Fehlerbericht kopieren</button><span class="muted">Falls etwas nicht klappt: kopieren und im Chat einfügen.</span></div><pre class="sp-diag" id="spDiagOut" hidden></pre>`
         + `<div class="section-label">Stimme</div>
           <div class="help" style="margin-top:0">Natürliche Stimmen laufen direkt auf deinem PC. Einmal laden, dann <b>Auswählen</b>. Mit ▶ hörst du vorher rein (nach dem Laden).</div>
           <div class="sp-voices" id="spVoices"></div>`
@@ -564,6 +565,11 @@ function bind(tab) {
     }
     const onDl = () => { if (!content.contains(pack)) return window.removeEventListener('speech-dl', onDl); if (dl && window.__spDl?.what === dl.what) { dl = { ...window.__spDl }; renderPack(); } };
     window.addEventListener('speech-dl', onDl);
+    $('#spDiag').onclick = async () => {
+      const t = await invoke('speech_diagnose').catch((e) => 'Fehler: ' + e);
+      const out = $('#spDiagOut'); out.textContent = t; out.hidden = false;
+      try { await navigator.clipboard.writeText(t); toast('Fehlerbericht kopiert'); } catch { toast('Bericht unten markieren und kopieren'); }
+    };
     renderPack();
     JV.refreshEngine().then(() => { if (content.contains(pack)) renderPack(); });
     $('#jvSay').onclick = () => JV.speak(`Alle Systeme bereit${j.title ? ', ' + j.title : ''}. Womit kann ich dienen?`);

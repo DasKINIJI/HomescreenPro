@@ -71,6 +71,7 @@ function mock(cmd, args) {
       { id: 'dii-high', name: 'Dii', desc: 'weiblich, klar', mb: 63, installed: false },
       { id: 'kerstin-low', name: 'Kerstin', desc: 'weiblich', mb: 63, installed: false },
       { id: 'ramona-low', name: 'Ramona', desc: 'weiblich', mb: 63, installed: false }] };
+    case 'speech_diagnose': return 'Programmordner: C:\\Users\\Name\\AppData\\Local\\Homescreen\\speech\nonnxruntime.dll: ok';
     case 'speech_wake_start': case 'speech_stop': case 'speech_pause': case 'speech_download_cancel': case 'speech_delete': case 'speech_download': return null;
     case 'mic_state': return { volume: 0.7, muted: false, devices: [{ id: 'm1', name: 'Mikrofon (HyperX Cloud II)', default: true }, { id: 'm2', name: 'Mikrofonarray (Realtek)', default: false }] };
     case 'mic_level': return Math.abs(Math.sin(Date.now() / 300)) * 0.4 * Math.random();

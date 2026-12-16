@@ -25,6 +25,8 @@ static PATHS: OnceLock<Paths> = OnceLock::new();
 
 /// `res` = Ordner mit DLLs, espeak-ng-data und silero_vad.onnx; `data` = Ordner fuer Downloads.
 pub fn init(res: PathBuf, data: PathBuf) {
+    let res = PathBuf::from(plain(&res));
+    let data = PathBuf::from(plain(&data));
     let _ = PATHS.set(Paths {
         espeak: res.join("espeak-ng-data"),
         vad: res.join("silero_vad.onnx"),
@@ -35,11 +37,76 @@ pub fn init(res: PathBuf, data: PathBuf) {
 fn paths() -> Result<&'static Paths, String> {
     PATHS.get().ok_or_else(|| "Sprachpaket nicht initialisiert".to_string())
 }
+/// Windows liefert Programmpfade manchmal als "\\?\C:\...". Manche Bibliotheken (espeak-ng)
+/// koennen damit nicht umgehen, daher wird das Praefix entfernt.
+fn plain(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    s.strip_prefix(r"\\?\").map(|x| x.to_string()).unwrap_or(s)
+}
 fn cs(p: &Path) -> CString {
-    CString::new(p.to_string_lossy().as_bytes()).unwrap_or_default()
+    CString::new(plain(p).as_bytes()).unwrap_or_default()
 }
 fn c(s: &str) -> CString {
     CString::new(s).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------- Protokoll (zum Einsenden bei Problemen)
+fn log_path() -> Option<PathBuf> {
+    PATHS.get().map(|p| p.models.join("jarvis-log.txt"))
+}
+pub fn log(msg: &str) {
+    let Some(p) = log_path() else { return };
+    let _ = std::fs::create_dir_all(p.parent().unwrap());
+    // Datei klein halten
+    if std::fs::metadata(&p).map(|m| m.len() > 200_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&p);
+    }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let _ = writeln!(f, "[{t}] {msg}");
+    }
+}
+
+/// Diagnose-Bericht fuer die Einstellungen ("Bericht kopieren")
+pub fn diagnose() -> String {
+    let mut r = String::new();
+    let Ok(p) = paths() else { return "nicht initialisiert".into() };
+    let ex = |f: PathBuf| -> String {
+        match std::fs::metadata(&f) {
+            Ok(m) => format!("ok ({} Bytes)", m.len()),
+            Err(_) => "FEHLT".into(),
+        }
+    };
+    r += &format!("Programmordner: {}\n", plain(&p.lib_dir));
+    r += &format!("onnxruntime.dll: {}\n", ex(p.lib_dir.join("onnxruntime.dll")));
+    r += &format!("sherpa-onnx-c-api.dll: {}\n", ex(p.lib_dir.join("sherpa-onnx-c-api.dll")));
+    r += &format!("silero_vad.onnx: {}\n", ex(p.vad.clone()));
+    r += &format!("espeak-ng-data/phontab: {}\n", ex(p.espeak.join("phontab")));
+    r += &format!("espeak-ng-data/de_dict: {}\n", ex(p.espeak.join("de_dict")));
+    r += &format!("Engine: {}\n", match api() { Ok(_) => "geladen".to_string(), Err(e) => format!("FEHLER {e}") });
+    r += &format!("Modellordner: {}\n", plain(&p.models));
+    for f in ASR_FILES {
+        r += &format!("  asr/{}: {} (erwartet {})\n", f.name, ex(p.models.join("asr-parakeet-v3").join(f.name)), f.size);
+    }
+    for v in VOICES {
+        let d = p.models.join("voices").join(v.id);
+        if d.exists() {
+            r += &format!("  Stimme {}: {} / tokens {}\n", v.id, ex(d.join(v.onnx.name)), ex(d.join("tokens.txt")));
+        }
+    }
+    if let Some(lp) = log_path() {
+        if let Ok(t) = std::fs::read_to_string(lp) {
+            let lines: Vec<&str> = t.lines().collect();
+            r += "Letzte Meldungen:\n";
+            for l in &lines[lines.len().saturating_sub(15)..] {
+                r += &format!("  {l}\n");
+            }
+        }
+    }
+    r
 }
 
 // ---------------------------------------------------------------- Modelle (Download-Liste)
@@ -279,8 +346,11 @@ fn with_rec<T>(f: impl FnOnce(&ffi::Api, *const ffi::OfflineRecognizer) -> T) ->
         cfg.hotwords_score = 2.0;
         let r = unsafe { (a.SherpaOnnxCreateOfflineRecognizer)(&cfg) };
         if r.is_null() {
-            return Err("Spracherkennung konnte nicht geladen werden".into());
+            let msg = format!("Spracherkennung konnte nicht geladen werden ({})", plain(&d));
+            log(&msg);
+            return Err(msg);
         }
+        log("Spracherkennung geladen");
         *g = Some(Rec(r));
     }
     Ok(f(a, g.as_ref().unwrap().0))
@@ -330,6 +400,14 @@ pub fn speak(text: &str, voice: &str, speed: f32) -> Result<Vec<u8>, String> {
             unsafe { (a.SherpaOnnxDestroyOfflineTts)(old.p) };
         }
         let d = voice_dir(voice)?;
+        let esp = &paths()?.espeak;
+        for (what, f) in [("Stimmenmodell", d.join(v.onnx.name)), ("tokens.txt", d.join("tokens.txt")), ("espeak-ng-data/phontab", esp.join("phontab")), ("espeak-ng-data/de_dict", esp.join("de_dict"))] {
+            if !f.is_file() {
+                let msg = format!("{what} fehlt: {}", plain(&f));
+                log(&msg);
+                return Err(msg);
+            }
+        }
         let (model, tok, data, cpu) = (cs(&d.join(v.onnx.name)), cs(&d.join("tokens.txt")), cs(&paths()?.espeak), c("cpu"));
         let mut cfg: ffi::OfflineTtsConfig = unsafe { std::mem::zeroed() };
         cfg.model.vits.model = model.as_ptr();
@@ -343,8 +421,11 @@ pub fn speak(text: &str, voice: &str, speed: f32) -> Result<Vec<u8>, String> {
         cfg.max_num_sentences = 1;
         let p = unsafe { (a.SherpaOnnxCreateOfflineTts)(&cfg) };
         if p.is_null() {
-            return Err("Stimme konnte nicht geladen werden".into());
+            let msg = format!("Stimme konnte nicht geladen werden (Modell: {}, Sprachdaten: {})", plain(&d.join(v.onnx.name)), plain(esp));
+            log(&msg);
+            return Err(msg);
         }
+        log(&format!("Stimme {voice} geladen"));
         *g = Some(Tts { id: voice.to_string(), p });
     }
     let t = g.as_ref().unwrap();
@@ -473,6 +554,7 @@ pub fn set_error_handler(f: impl Fn(String) + Send + Sync + 'static) {
     let _ = ON_ERROR.set(Box::new(f));
 }
 fn report(e: String) {
+    log(&e);
     if let Some(f) = ON_ERROR.get() {
         f(e);
     }

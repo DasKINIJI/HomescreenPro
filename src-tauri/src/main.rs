@@ -409,6 +409,10 @@ async fn speech_say(text: String, voice: String, speed: f32) -> Result<(), Strin
     tauri::async_runtime::spawn_blocking(move || speech::say(&text, &voice, speed)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn speech_diagnose() -> String {
+    tauri::async_runtime::spawn_blocking(speech::diagnose).await.unwrap_or_default()
+}
+#[tauri::command]
 fn speech_say_stop() {
     speech::stop_say();
 }
@@ -881,6 +885,7 @@ fn main() {
             speech_tts,
             speech_say,
             speech_say_stop,
+            speech_diagnose,
             reveal_file,
             http_request,
             pkce_pair,

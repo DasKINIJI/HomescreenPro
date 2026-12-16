@@ -483,3 +483,8 @@ input[type=range] { accent-color: var(--accent); width: 220px; }
   .card.s { grid-column: span 6; }
   .card.xs { grid-column: span 4; }
 }
+
+/* Fenster-Knoepfe (Minimieren, Fenster/Vollbild, Bildschirm wechseln) */
+.win-ctrl { display: flex; gap: 2px; border: 1px solid var(--line-2); background: var(--card-2); border-radius: 8px; padding: 3px; }
+.win-ctrl .icon-btn { width: 34px; height: 34px; }
+.win-ctrl .icon-btn .i { width: 17px; height: 17px; }

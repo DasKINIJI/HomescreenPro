@@ -334,6 +334,29 @@ function init() {
   $('#hideBtn').title = `Ausblenden (${prettyKey(settings.shortcut)})`;
   $('#hideBtn').onclick = () => (isApp ? invoke('hide_window') : toast('Nur im Programm verfügbar'));
   $('#editBtn').onclick = () => setEditing(!editing);
+  $('#minBtn').innerHTML = icon('minus');
+  $('#minBtn').onclick = () => (isApp ? invoke('minimize_window') : toast('Nur im Programm verfügbar'));
+  const drawFs = () => {
+    $('#fsBtn').innerHTML = icon(settings.fullscreen ? 'shrink' : 'maximize');
+    $('#fsBtn').title = settings.fullscreen ? 'Als kleines Fenster anzeigen' : 'Vollbild';
+  };
+  drawFs();
+  $('#fsBtn').onclick = () => {
+    settings.fullscreen = !settings.fullscreen;
+    saveSettings('fullscreen');
+    invoke('set_fullscreen', { fullscreen: settings.fullscreen });
+    drawFs();
+    toast(settings.fullscreen ? 'Vollbild' : 'Fenster-Modus: oben an der Titelleiste ziehen zum Verschieben');
+  };
+  $('#monBtn').innerHTML = icon('monitor');
+  $('#monBtn').onclick = async () => {
+    if (!isApp) return toast('Nur im Programm verfügbar');
+    const [idx, count] = await invoke('move_to_monitor', { index: null });
+    if (count < 2) return toast('Nur ein Bildschirm gefunden');
+    settings.monitor = idx;
+    saveSettings('monitor');
+    toast(`Bildschirm ${idx + 1} von ${count} (wird gemerkt)`);
+  };
   $('#addEventBtn').innerHTML = `${icon('plus')} Termin eintragen`;
   $('#addEventBtn').onclick = () => {
     showPage('calendar');
@@ -374,7 +397,10 @@ function init() {
 
   if (isApp) {
     invoke('set_shortcut', { accelerator: settings.shortcut }).catch((e) => toast(String(e), true));
-    if (!settings.fullscreen) invoke('set_fullscreen', { fullscreen: false });
+    (async () => {
+      if (settings.monitor != null) await invoke('move_to_monitor', { index: settings.monitor }).catch(() => {});
+      if (!settings.fullscreen) invoke('set_fullscreen', { fullscreen: false });
+    })();
     listen('open-settings', () => openSettingsModal('general'));
     onFileDrop(addDroppedFiles);
   }
@@ -387,7 +413,7 @@ function onChange(key) {
   if (key === 'layout') renderGrid();
   if (key === 'name' || key === 'brand') { renderUser(); renderHero(); }
   if (key === 'showSeconds') renderHero();
-  if (key === 'fullscreen') invoke('set_fullscreen', { fullscreen: settings.fullscreen });
+  if (key === 'fullscreen') { invoke('set_fullscreen', { fullscreen: settings.fullscreen }); $('#fsBtn').innerHTML = icon(settings.fullscreen ? 'shrink' : 'maximize'); }
 }
 
 init();

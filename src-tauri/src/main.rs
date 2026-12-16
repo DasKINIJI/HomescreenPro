@@ -174,13 +174,72 @@ fn set_shortcut(app: AppHandle, accelerator: String) -> Result<(), String> {
 #[tauri::command]
 fn set_fullscreen(app: AppHandle, fullscreen: bool) {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_fullscreen(fullscreen);
-        if !fullscreen {
-            let _ = w.set_decorations(true);
-            let _ = w.maximize();
-        } else {
+        if fullscreen {
             let _ = w.set_decorations(false);
+            let _ = w.set_fullscreen(true);
+        } else {
+            // Kleines, verschiebbares Fenster auf dem aktuellen Bildschirm
+            let _ = w.set_fullscreen(false);
+            let _ = w.unmaximize();
+            let _ = w.set_decorations(true);
+            if let Ok(Some(m)) = w.current_monitor() {
+                let sf = m.scale_factor();
+                let msize = m.size().to_logical::<f64>(sf);
+                let mpos = m.position().to_logical::<f64>(sf);
+                let width = (msize.width * 0.75).max(1000.0);
+                let height = (msize.height * 0.8).max(640.0);
+                let _ = w.set_size(tauri::LogicalSize::new(width, height));
+                let _ = w.set_position(tauri::LogicalPosition::new(
+                    mpos.x + (msize.width - width) / 2.0,
+                    mpos.y + (msize.height - height) / 2.0,
+                ));
+            }
         }
+    }
+}
+
+/// Schiebt das Fenster auf einen anderen Bildschirm. Ohne Nummer: auf den naechsten.
+/// Gibt die Nummer des Bildschirms und die Anzahl zurueck.
+#[tauri::command]
+fn move_to_monitor(app: AppHandle, index: Option<usize>) -> (usize, usize) {
+    let Some(w) = app.get_webview_window("main") else { return (0, 0) };
+    let monitors = w.available_monitors().unwrap_or_default();
+    if monitors.is_empty() {
+        return (0, 0);
+    }
+    let current = w.current_monitor().ok().flatten();
+    let cur_idx = current
+        .as_ref()
+        .and_then(|c| monitors.iter().position(|m| m.position() == c.position()))
+        .unwrap_or(0);
+    let target = match index {
+        Some(i) => i.min(monitors.len() - 1),
+        None => (cur_idx + 1) % monitors.len(),
+    };
+    if target == cur_idx && index.is_some() {
+        return (target, monitors.len());
+    }
+    let m = &monitors[target];
+    let was_full = w.is_fullscreen().unwrap_or(false);
+    if was_full {
+        let _ = w.set_fullscreen(false);
+    }
+    let size = w.outer_size().unwrap_or(*m.size());
+    let mpos = m.position();
+    let msize = m.size();
+    let x = mpos.x + ((msize.width as i32 - size.width.min(msize.width) as i32) / 2);
+    let y = mpos.y + ((msize.height as i32 - size.height.min(msize.height) as i32) / 2);
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    if was_full {
+        let _ = w.set_fullscreen(true);
+    }
+    (target, monitors.len())
+}
+
+#[tauri::command]
+fn minimize_window(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.minimize();
     }
 }
 
@@ -272,6 +331,8 @@ fn main() {
             set_autostart,
             set_shortcut,
             set_fullscreen,
+            move_to_monitor,
+            minimize_window,
             hide_window,
             quit_app
         ])

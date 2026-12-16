@@ -24,6 +24,7 @@ const DEFAULTS = {
   snowCaps: true,
   rightbar: true,
   fullscreen: true,
+  monitor: null,
   shortcut: 'Ctrl+Alt+H',
   showSeconds: true,
   weather: { city: 'Berlin', region: 'Berlin', lat: 52.5244, lon: 13.4105 },

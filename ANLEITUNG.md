@@ -2,7 +2,7 @@
 
 ## 1. Installieren (2 Minuten)
 
-1. **`Homescreen_1.0.1_x64-setup.exe`** doppelt anklicken.
+1. **`Homescreen_1.0.2_x64-setup.exe`** doppelt anklicken.
 2. Windows zeigt eventuell eine blaue Warnung: *„Der Computer wurde durch Windows geschützt“*.
    Das passiert bei allen Programmen ohne gekaufte Signatur.
    Klicke auf **„Weitere Informationen“** und dann auf **„Trotzdem ausführen“**.
@@ -21,6 +21,9 @@ Ab dem nächsten Neustart erscheint der Homescreen automatisch.
 | Was | Wie |
 |---|---|
 | Ein-/Ausblenden | **Strg + Alt + H** (änderbar unter Einstellungen → Allgemein) |
+| Minimieren | Strich-Knopf oben rechts (neben „Layout“) |
+| Kleines Fenster / Vollbild | Pfeile-Knopf oben rechts. Im Fenster-Modus an der Titelleiste ziehen, um es zu verschieben |
+| Anderer Bildschirm | Bildschirm-Knopf oben rechts. Schiebt den Homescreen auf den nächsten Monitor und merkt sich das für den nächsten Start |
 | Ausblenden per Maus | Strich-Symbol unten links neben deinem Namen |
 | Programm ganz beenden | Rechtsklick auf das Homescreen-Symbol unten rechts in der Taskleiste → **Beenden** |
 | Suchen / Spiel starten | **Strg + K**, Namen tippen, Enter |

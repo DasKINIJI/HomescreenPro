@@ -270,8 +270,76 @@ function renderRing() {
 }
 
 // ---------------------------------------------------------------- Rechte Leiste
-function renderRight() {
+// ---------------------------------------------------------------- Shortcuts (rechte Leiste)
+const SC_COLORS = ['#7c6cff', '#3b82f6', '#14b8a6', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899', '#52525b'];
+let scEdit = false, scForm = null;
+function scIcon(sc) {
+  if (sc.icon) return `<span class="sc-emo">${esc(sc.icon)}</span>`;
+  const m = String(sc.target).match(/^https?:\/\/([^/]+)/i);
+  if (m) return `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(m[1])}&sz=64" alt="" onerror="this.replaceWith(document.createTextNode('🌐'))">`;
+  if (/^[a-z][\w+.-]+:(?!\\)/i.test(sc.target)) return '<span class="sc-emo">🔗</span>';
+  if (/\.(exe|lnk|url|bat|cmd|appref-ms)$/i.test(sc.target)) return `<span class="sc-ltr">${esc((sc.name || '?').slice(0, 1).toUpperCase())}</span>`;
+  if (/\.[a-z0-9]{2,5}$/i.test(sc.target)) return '<span class="sc-emo">📄</span>';
+  return '<span class="sc-emo">📁</span>';
+}
+function renderShortcuts(box) {
+  const list = settings.shortcuts;
+  box.innerHTML = `<div class="sc-grid ${scEdit ? 'editing' : ''}">${list.map((sc, i) => `
+      <button class="sc" data-sc="${i}" style="--sc:${esc(sc.color || '#7c6cff')}" title="${esc(sc.name)}\n${esc(sc.target)}">
+        <span class="sc-ic">${scIcon(sc)}</span><span class="sc-nm">${esc(sc.name)}</span>
+        ${scEdit ? `<span class="sc-del" data-scdel="${i}" title="Entfernen">${icon('x')}</span>` : ''}
+      </button>`).join('')}
+      <button class="sc add" data-scadd title="Shortcut hinzufügen"><span class="sc-ic">${icon('plus')}</span><span class="sc-nm">Neu</span></button></div>
+    ${scForm ? `<form class="sc-form panel">
+        <h4>${icon(scForm.i == null ? 'plus' : 'edit')} ${scForm.i == null ? 'Neuer Shortcut' : 'Shortcut bearbeiten'}</h4>
+        <input class="input" name="name" placeholder="Name, z. B. YouTube" value="${esc(scForm.name || '')}" maxlength="18" required>
+        <input class="input" name="target" placeholder="Webseite, Programm, Datei oder Ordner" value="${esc(scForm.target || '')}" required>
+        <div class="sc-row"><input class="input" name="icon" placeholder="😀" title="Emoji (optional)" value="${esc(scForm.icon || '')}" maxlength="4">
+          <div class="sc-cols">${SC_COLORS.map((c) => `<button type="button" class="sw ${(scForm.color || SC_COLORS[0]) === c ? 'on' : ''}" data-col="${c}" style="background:${c}"></button>`).join('')}</div></div>
+        <div class="sc-hint">Beispiele: <code>youtube.com</code>, <code>C:\\Users\\…\\Dokumente</code>, <code>steam://open/games</code>. Tipp: Datei oder Verknüpfung aufs Fenster ziehen, während Shortcuts offen sind.</div>
+        <div class="sc-row"><button class="btn small primary" type="submit">${icon('check')} Speichern</button><button class="btn small" type="button" data-sccancel>Abbrechen</button></div>
+      </form>` : list.length ? `<div class="sc-hint" style="text-align:center">${scEdit ? 'Klick auf eine Kachel zum Bearbeiten, ✕ zum Entfernen.' : ''}</div>` : '<div class="empty" style="padding:0 4px">Leg dir Kacheln für deine Lieblingsseiten, Programme und Ordner an.</div>'}`;
+  box.querySelectorAll('[data-sc]').forEach((b) => (b.onclick = (e) => {
+    const i = +b.dataset.sc;
+    if (e.target.closest('[data-scdel]')) { list.splice(i, 1); saveSettings('shortcuts'); renderRight(true); return; }
+    if (scEdit) { scForm = { i, ...list[i] }; renderRight(true); return; }
+    const sc = list[i];
+    let t = sc.target.trim();
+    if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t) && !/^[a-z]:/i.test(t)) t = 'https://' + t;
+    invoke('launch', { target: t, args: '' }).then(() => toast(`${sc.name} wird geöffnet …`)).catch(() => toast(`${sc.name} konnte nicht geöffnet werden`, true));
+  }));
+  box.querySelector('[data-scadd]').onclick = () => { scForm = { i: null, color: SC_COLORS[list.length % SC_COLORS.length] }; renderRight(true); setTimeout(() => $('#rightbar .sc-form input')?.focus(), 30); };
+  const f = box.querySelector('.sc-form');
+  if (f) {
+    f.querySelectorAll('[data-col]').forEach((c) => (c.onclick = () => { scForm = { ...scForm, ...Object.fromEntries(new FormData(f)), color: c.dataset.col }; renderRight(true); }));
+    f.querySelector('[data-sccancel]').onclick = () => { scForm = null; renderRight(true); };
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(f));
+      let target = d.target.trim().replace(/^"|"$/g, '');
+      if (/^(www\.)?[\w-]+(\.[\w-]+)*\.(com|de|net|org|tv|gg|io|me|app|dev|eu|co|xyz|info|at|ch|uk|fm|so|ai)(\/\S*)?$/i.test(target)) target = 'https://' + target;
+      const sc = { id: scForm.id || uid(), name: d.name.trim(), target, icon: d.icon.trim(), color: scForm.color || SC_COLORS[0] };
+      if (scForm.i == null) list.push(sc); else list[scForm.i] = sc;
+      scForm = null; saveSettings('shortcuts'); renderRight(true);
+    };
+  }
+}
+
+function renderRight(force) {
   if (!settings.rightbar) return;
+  if (settings.rightMode === 'shortcuts' && $('#rightbar .sc-box') && force !== true && true) return; // Shortcuts aendern sich nicht durch Wetter/Musik usw.
+  const head = `<div class="rb-head"><div class="seg"><button data-rm="today" class="${settings.rightMode !== 'shortcuts' ? 'on' : ''}">${icon(SEASONS[currentSeason()].icon)} Heute</button><button data-rm="shortcuts" class="${settings.rightMode === 'shortcuts' ? 'on' : ''}">${icon('grid')} Shortcuts</button></div>
+    ${settings.rightMode === 'shortcuts' ? `<button class="icon-btn ${scEdit ? 'on' : ''}" data-scedit title="Bearbeiten">${icon(scEdit ? 'check' : 'edit')}</button>` : '<span class="live"><span class="dot on"></span>live</span>'}</div>`;
+  const bindHead = () => {
+    $('#rightbar').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { settings.rightMode = b.dataset.rm; scEdit = false; scForm = null; saveSettings('rightMode'); renderRight(true); }));
+    const ed = $('#rightbar [data-scedit]'); if (ed) ed.onclick = () => { scEdit = !scEdit; scForm = null; renderRight(true); };
+  };
+  if (settings.rightMode === 'shortcuts') {
+    $('#rightbar').innerHTML = head + '<div class="sc-box"></div>';
+    renderShortcuts($('#rightbar .sc-box'));
+    bindHead();
+    return;
+  }
   const now = new Date();
   const items = [];
   for (let i = 0; i < 21 && items.length < 7; i++) {
@@ -289,8 +357,7 @@ function renderRight() {
   const m = state.media;
   const dc = state.discord;
   const online = dc.server && !dc.error ? (dc.server.members || []).slice(0, 6) : [];
-  $('#rightbar').innerHTML = `
-    <h3>${icon(SEASONS[currentSeason()].icon)} Heute <span class="live"><span class="dot on"></span>live</span></h3>
+  $('#rightbar').innerHTML = head + `
     <div class="panel"><h4>${icon('calendar')} Als Nächstes</h4>
       ${items.length ? items.slice(0, 7).map((e) => `<div class="agenda-item"><span class="n">${dayLabel(e.d)}${e.time ? ' ' + e.time : ''}</span><span class="nm">${esc(e.title)}</span></div>`).join('')
         : '<div class="empty">Keine Termine in den nächsten 3 Wochen</div>'}
@@ -306,6 +373,7 @@ function renderRight() {
       ${online.length ? online.map((u, i) => `<div class="member"><span class="n">${i + 1}</span><div class="avatar">${u.avatar_url ? `<img src="${esc(u.avatar_url)}" alt="">` : esc((u.username || '?')[0])}<span class="dot ${u.status === 'online' ? 'on' : u.status === 'idle' ? 'idle' : 'dnd'}"></span></div><span>${esc(u.username)}</span></div>`).join('')
         : `<div class="empty">${dc.server ? 'Niemand online' : 'Server in den Einstellungen verbinden, um Online-Freunde zu sehen.'}</div>`}
     </div>`}`;
+  bindHead();
   const ef = $('#rightbar').querySelector('[data-endfocus]');
   if (ef) ef.onclick = () => setFocus(false);
   $('#rightbar').querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => mediaControl(b.dataset.a)));
@@ -415,6 +483,14 @@ function editName() {
 // ---------------------------------------------------------------- Spiele per Datei-Drop hinzufuegen
 const DROP_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f97316', '#22c55e', '#0ea5e9', '#eab308'];
 function addDroppedFiles(paths) {
+  if (settings.rightbar && settings.rightMode === 'shortcuts') {
+    for (const p of paths) {
+      const name = p.split(/[\\/]/).pop().replace(/\.(lnk|url|exe|appref-ms)$/i, '');
+      settings.shortcuts.push({ id: uid(), name: name.slice(0, 18), target: p, icon: '', color: SC_COLORS[settings.shortcuts.length % SC_COLORS.length] });
+    }
+    saveSettings('shortcuts'); renderRight(true);
+    return toast(paths.length === 1 ? 'Shortcut hinzugefügt' : `${paths.length} Shortcuts hinzugefügt`);
+  }
   let added = 0;
   for (const p of paths) {
     const file = p.split(/[\\/]/).pop();

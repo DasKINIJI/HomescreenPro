@@ -55,6 +55,8 @@ const DEFAULTS = {
   steam: { auto: true, dir: '', hidden: [] },
   gallery: { dirs: [] },
   spotify: { clientId: '', pinned: [] },
+  rightMode: 'today',
+  shortcuts: [],
   focus: { withPomodoro: true, dnd: true, muteDiscord: false, hidePanel: true },
   profiles: [],
   activeProfile: 'gaming',

@@ -726,3 +726,27 @@ fn mic_loop(my: u64) -> Result<(), String> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- Abspielen (direkt ueber Windows, unabhaengig vom Browser-Teil)
+/// Erzeugt die Sprache und spielt sie ab. Kehrt zurueck, wenn fertig gesprochen.
+pub fn say(text: &str, voice: &str, speed: f32) -> Result<(), String> {
+    let wav = speak(text, voice, speed)?;
+    play_wav(&wav);
+    Ok(())
+}
+#[cfg(windows)]
+fn play_wav(w: &[u8]) {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
+    unsafe {
+        let _ = PlaySoundW(windows::core::PCWSTR(w.as_ptr() as *const u16), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
+    }
+}
+#[cfg(not(windows))]
+fn play_wav(_w: &[u8]) {}
+pub fn stop_say() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Media::Audio::{PlaySoundW, SND_PURGE};
+        let _ = PlaySoundW(windows::core::PCWSTR::null(), None, SND_PURGE);
+    }
+}

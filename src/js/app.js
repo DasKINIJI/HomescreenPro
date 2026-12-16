@@ -573,6 +573,8 @@ function init() {
       showPage(e[0]); return true;
     },
     settings: (tab) => openSettingsModal(tab),
+    set: (k) => { saveSettings(k); onChange(k); },
+    rerender: () => renderGrid(),
   });
   $('#userName').onclick = editName;
   $('#avatar').onclick = editName;

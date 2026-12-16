@@ -1,11 +1,11 @@
 {
-  "version": "1.2.5",
-  "notes": "Jarvis: neue KI-Spracherkennung (lokal), nat\u00fcrliche Stimmen, Aktivierungswort und Befehl in einem Satz, Spiele werden unscharf gefunden.",
-  "pub_date": "2026-12-16T22:43:53Z",
+  "version": "1.2.6",
+  "notes": "Jarvis: Stimmwahl repariert, volle Steuerung (Musik von K\u00fcnstlern, Notizen, To-dos, Wecker, Farben, Widgets, PC), sagt 'Das kann ich leider nicht'.",
+  "pub_date": "2026-12-16T22:56:13Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUo1KzB5QTZvUzl5eW1Sc1ZnZDhrNHEwR3Y1Zk0zM3JPdlMySEFYU002TG9uTmMreTJ6cjliQi9ZeXcxMTBrUVBBMnR1RGJzejgwbWZJaVJ5Z3JzbVE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDYxMDIzCWZpbGU6SG9tZXNjcmVlbl8xLjIuNV94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjUKdjN0eFhMN0M3RGVqTjA2cHVhdVFuUmhzWnNoNFhWcTJuYU02aWRoT0xUeUN0L1dSaE5qclFONlUrUUVwaU9vYkRaSjhVYjhwaGN5YlJxQndNT3R5QWc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.5_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUduV1ZxbW1yd3BpOWNrTkdyaURxY3FFUWJIWU9sVmdvUGI5Yi9TUUVOR0IwV2ZZMVRzWUcwdFpQUCtlNk9IbzJPbThOa0taZStQYU81NW9LQXlyMFEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDYxNzYyCWZpbGU6SG9tZXNjcmVlbl8xLjIuNl94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjYKdDFqbC90ZGtrbm5McTU5TmRDd2RQYlFicmVwMWNIdGlvcFhqMTR6VXVWaXp1NUFnMmEveGljMDVIVUF3eVVHY2lGTzFGOXhKN0t6aTE0SzJkUkZrQ1E9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.2.6_x64-setup.exe"
     }
   }
 }

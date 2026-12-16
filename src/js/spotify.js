@@ -76,6 +76,11 @@ export async function search(q) {
   };
 }
 
+export async function searchArtist(q) {
+  const d = await api('GET', `/search?type=artist&limit=3&q=${encodeURIComponent(q)}`);
+  return (d.artists?.items || []).filter(Boolean).map((a) => ({ uri: a.uri, name: a.name }));
+}
+
 export async function myPlaylists() {
   const d = await api('GET', '/me/playlists?limit=50');
   return (d.items || []).filter(Boolean).map((p) => ({ uri: p.uri, name: p.name, sub: `${p.items?.total ?? p.tracks?.total ?? ''} Songs`, img: p.images?.at(-1)?.url || p.images?.[0]?.url || '' }));

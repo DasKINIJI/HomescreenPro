@@ -104,6 +104,8 @@ Befehle, die immer gehen (ohne Internet-KI):
 
 **Neu in 1.2.5: KI-Sprachpaket (sehr empfohlen).** Einstellungen → „Jarvis & Mikrofon“ → **„Laden“** (einmalig ca. 785 MB). Danach versteht Jarvis dich viel besser, direkt auf deinem PC und ohne Internet. Du kannst Aktivierungswort und Befehl in einem Satz sagen: „Jarvis, öffne Elden Ring“. Spiele werden auch gefunden, wenn der Name nicht ganz genau stimmt. Darunter kannst du natürliche Stimmen laden, probehören und auswählen (Thorsten, Miro, Karlsson, Dii, Kerstin, Ramona).
 
+**Neu in 1.2.6: Jarvis steuert fast alles.** Beispiele: „Spiel Musik von Linkin Park“, „Spiel meine Playlist Gym“, „Nächstes Lied“, „Zufallswiedergabe an“, „Notiz: Pizza bestellen“, „Füge Milch zur Einkaufsliste hinzu“, „Was steht auf meiner To-do-Liste?“, „Wecker um 7 Uhr 30“, „Pomodoro starten“, „Mach die Farbe blau“, „Schnee aus“, „Widget Wetter aus“, „Profil Gaming“, „Sperre den PC“, „Fahr den PC runter“ (fragt vorher nach, du antwortest „Ja“), „Was kannst du?“. Kann er etwas nicht, sagt er „Das kann ich leider nicht.“ Für Künstler und Playlists muss Spotify in den Einstellungen verbunden sein.
+
 **Einstellungen → „Jarvis & Mikrofon“:** Mikrofon auswählen, Eingangslautstärke, Pegelanzeige, Spracherkennung testen, Aktivierungswort, Empfindlichkeit, Anrede („Sir“), Windows-Stimme, Tempo und Tonhöhe.
 
 **Schlaue Antworten (freiwillig):** Mit einem Claude-API-Schlüssel (console.anthropic.com, kostet pro Frage meist unter einem Cent) beantwortet Jarvis auch freie Fragen.

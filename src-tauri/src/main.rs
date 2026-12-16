@@ -405,6 +405,14 @@ async fn speech_listen(timeout_ms: u64, hotwords: Option<String>) -> Result<Stri
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn speech_say(text: String, voice: String, speed: f32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || speech::say(&text, &voice, speed)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn speech_say_stop() {
+    speech::stop_say();
+}
+#[tauri::command]
 async fn speech_tts(text: String, voice: String, speed: f32) -> Result<tauri::ipc::Response, String> {
     let wav = tauri::async_runtime::spawn_blocking(move || speech::speak(&text, &voice, speed)).await.map_err(|e| e.to_string())??;
     Ok(tauri::ipc::Response::new(wav))
@@ -871,6 +879,8 @@ fn main() {
             speech_pause,
             speech_listen,
             speech_tts,
+            speech_say,
+            speech_say_stop,
             reveal_file,
             http_request,
             pkce_pair,

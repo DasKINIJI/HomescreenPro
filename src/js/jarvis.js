@@ -4,7 +4,7 @@
 // kein eingebauter Befehl ist, geht der erkannte Text an die Claude-API.
 import { icon } from './icons.js';
 import { invoke, isApp, listen } from './api.js';
-import { settings, saveSettings, onSettings } from './store.js';
+import { settings, saveSettings, onSettings, notes, saveNotes, todos, saveTodos, alarms, saveAlarms, uid, WIDGETS } from './store.js';
 import { state, mediaControl, pollAudio } from './data.js';
 import { weatherInfo } from './widgets.js';
 import { voiceTimer, stopVoiceTimer } from './widgets2.js';
@@ -47,9 +47,10 @@ export function piperVoice() {
   return '';
 }
 
-let playing = null;
+let playing = null, ttsErr = '';
 function stopAudio() {
   window.speechSynthesis?.cancel();
+  if (isApp) invoke('speech_say_stop').catch(() => {});
   try { playing?.stop(); } catch { /* schon aus */ }
   playing = null;
 }
@@ -62,22 +63,14 @@ export async function speak(text, forceVoice) {
     try {
       // "Sir" spricht die deutsche Stimme sonst wie "Sier"
       const say = text.replace(/\bSir\b/g, 'Sör');
-      const buf = await invoke('speech_tts', { text: say, voice: pv, speed: Math.max(0.6, Math.min(1.6, J().rate || 1)) });
-      actx ||= new AudioContext();
-      if (actx.state === 'suspended') await actx.resume();
-      const audio = await actx.decodeAudioData(buf instanceof ArrayBuffer ? buf : new Uint8Array(buf).buffer);
-      await new Promise((resolve) => {
-        stopAudio();
-        const src = actx.createBufferSource();
-        src.buffer = audio;
-        src.connect(actx.destination);
-        src.onended = resolve;
-        playing = src;
-        src.start();
-        setTimeout(resolve, audio.duration * 1000 + 1500);
-      });
+      // Abspielen direkt ueber Windows (unabhaengig von der Browser-Audio-Sperre)
+      await invoke('speech_say', { text: say, voice: pv, speed: Math.max(0.6, Math.min(1.6, J().rate || 1)) });
+      ttsErr = '';
       return;
-    } catch (e) { console.warn('tts', e); }
+    } catch (e) {
+      console.warn('tts', e);
+      if (String(e) !== ttsErr) { ttsErr = String(e); toast('Natürliche Stimme fehlgeschlagen, nutze Windows-Stimme: ' + ttsErr, true); }
+    }
   }
   return speakWindows(text);
 }
@@ -213,8 +206,18 @@ export async function converse({ greet = true, command = '' } = {}) {
     if (cancelled) return;
     if (!text) { const m = sir('Ich habe leider nichts verstanden, {t}.'); overlay('speak', '', m); await speak(m); return; }
     overlay('think', text);
-    const answer = (await local(text)) ?? (await ai(text));
+    let answer = (await local(text)) ?? (await ai(text));
     if (cancelled) return;
+    if (answer && typeof answer === 'object' && answer.confirm) {
+      overlay('speak', text, answer.confirm);
+      await speak(answer.confirm);
+      if (cancelled) return;
+      overlay('listen');
+      let yes = '';
+      try { yes = String(useAI() ? await invoke('speech_listen', { timeoutMs: 6000 }) : await invoke('voice_listen')).toLowerCase(); } catch { /* nein */ }
+      answer = /^\s*(ja|jawohl|jep|yes|mach|mach das|mach es|bestätigt|bestätige|ok|okay|sicher|klar|genau|bitte)\b/.test(yes) ? await answer.run() : 'Abgebrochen.';
+      if (cancelled) return;
+    }
     overlay('speak', text, answer);
     await speak(answer);
     if (!cancelled) setTimeout(() => { if (!busy) overlay(null); }, 1800);
@@ -272,6 +275,9 @@ async function setVol(fn) {
   return Math.round(v * 100);
 }
 
+/** Gefaehrliche Aktionen erst nach einem gesprochenen "Ja" ausfuehren */
+function confirmAction(question, run) { return { confirm: question, run }; }
+
 async function local(raw) {
   const t = raw.toLowerCase().replace(/[,.!?;:„“"]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(bitte|hey|jarvis|kannst du|könntest du|würdest du)\s+/g, '').trim();
   const ok = () => sir(pick(['Sehr wohl, {t}.', 'Erledigt, {t}.', 'Wird gemacht.', 'Selbstverständlich.']));
@@ -281,6 +287,77 @@ async function local(raw) {
   if (/(hör auf zuzuhören|geh schlafen|sprachassistent aus|mikrofon aus|ruhemodus)/.test(t)) {
     J().enabled = false; saveSettings('jarvis'); restartWake();
     return sir('Ich ziehe mich zurück, {t}. Zum Aufwecken bitte oben auf meinen Namen klicken.');
+  }
+
+  // Notizen und To-dos
+  if ((m = raw.match(/^(?:bitte\s+)?(?:notiz|notiere|notier|schreib auf|schreibe auf|merk dir|merke dir)\s*[:,]?\s+(.+)$/i))) {
+    const text = m[1].trim();
+    notes.unshift({ id: uid(), title: text.split(/\s+/).slice(0, 4).join(' '), text, updated: Date.now() });
+    saveNotes(); ctx.rerender?.();
+    return 'Notiert.';
+  }
+  if ((m = raw.match(/^(?:bitte\s+)?(?:füge|setz|setze|schreib|schreibe|pack)\s+(.+?)\s+(?:auf|zu|zur|in)\s+(?:die\s+|meine\s+|meiner\s+)?(?:to-?do|aufgaben|einkaufs)?-?\s*liste(?:\s+hinzu)?$/i))
+    || (m = raw.match(/^(?:neue aufgabe|neues to-?do|to-?do|aufgabe)\s*[:,]?\s+(.+)$/i))) {
+    todos.unshift({ id: uid(), text: m[1].trim(), done: false, created: Date.now() });
+    saveTodos(); window.dispatchEvent(new Event('todos-changed')); ctx.rerender?.();
+    return `Steht auf der Liste: ${m[1].trim()}.`;
+  }
+  if (/(was steht|was ist|was hab ich|zeig|lies).*(to-?do|aufgaben|liste)/.test(t)) {
+    const open = todos.filter((x) => !x.done);
+    if (!open.length) return sir('Ihre Liste ist leer, {t}. Beneidenswert.');
+    return `${open.length === 1 ? 'Eine offene Aufgabe' : open.length + ' offene Aufgaben'}: ${open.slice(0, 5).map((x) => x.text).join(', ')}.`;
+  }
+  if (/(lösch|entfern).*(erledigt)/.test(t)) {
+    return confirmAction('Soll ich alle erledigten Aufgaben löschen?', () => { for (let i = todos.length - 1; i >= 0; i--) if (todos[i].done) todos.splice(i, 1); saveTodos(); ctx.rerender?.(); return 'Erledigte Aufgaben gelöscht.'; });
+  }
+
+  // Wecker
+  if ((m = t.match(/wecker\s+(?:auf|um|für)\s+(\d{1,2})(?:\s*(?:uhr|:|\.)\s*(\d{1,2})?)?/))) {
+    const hh = String(Math.min(23, +m[1])).padStart(2, '0'), mm = String(Math.min(59, +(m[2] || 0))).padStart(2, '0');
+    alarms.push({ id: uid(), time: `${hh}:${mm}`, label: 'Jarvis', on: true }); saveAlarms(); ctx.rerender?.();
+    return `Wecker gestellt auf ${+hh} Uhr${+mm ? ' ' + +mm : ''}.`;
+  }
+  if (/pomodoro/.test(t) && !/(aus|stopp|beenden)/.test(t)) { voiceTimer(25 * 60); await setFocus(true, 25); return 'Fokus-Runde läuft: 25 Minuten.'; }
+
+  // Design
+  const COLORS = { lila: '#7c6cff', violett: '#a855f7', blau: '#3b82f6', eisblau: '#38bdf8', hellblau: '#38bdf8', türkis: '#14b8a6', grün: '#22c55e', gelb: '#eab308', orange: '#f97316', rot: '#ef4444', pink: '#ec4899', rosa: '#ec4899' };
+  if ((m = t.match(/(?:farbe|akzent|design|thema|mach (?:alles|es|den homescreen))\b.*?\b(lila|violett|eisblau|hellblau|blau|türkis|grün|gelb|orange|rot|pink|rosa)\b/))) {
+    settings.accent = COLORS[m[1]]; ctx.set?.('accent');
+    return sir(pick(['Neuer Anstrich, {t}. Steht Ihnen.', `Alles auf ${m[1]}. Sehr geschmackvoll.`]));
+  }
+  if ((m = t.match(/\b(schnee|blüten|blätter|effekte?|jahreszeiten-?effekte?)\s+(an|ein|aus)\b/))) {
+    const off = m[2] === 'aus';
+    settings.effect = off ? 'none' : ({ schnee: 'snow', blüten: 'blossoms', blätter: 'leaves' }[m[1]] || 'auto'); ctx.set?.('effect');
+    return ok();
+  }
+  if ((m = t.match(/widget\s+(.+?)\s+(an|ein|einblenden|anzeigen|aus|ausblenden|weg)$/))) {
+    const N = (x) => x.toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
+    const id = Object.keys(WIDGETS).find((k) => N(WIDGETS[k].name).includes(N(m[1])) || N(m[1]).includes(N(WIDGETS[k].name)));
+    const w = id && settings.layout.find((x) => x.id === id);
+    if (!w) return `Das kann ich leider nicht. Ein Widget „${m[1]}“ kenne ich nicht.`;
+    w.on = !/(aus|ausblenden|weg)/.test(m[2]); ctx.set?.('layout');
+    return `${WIDGETS[id].name} ${w.on ? 'eingeblendet' : 'ausgeblendet'}.`;
+  }
+
+  // Fenster und PC
+  if (/(minimier|versteck dich|ausblenden|geh weg|verschwinde)/.test(t)) { setTimeout(() => invoke('hide_window'), 1500); return sir('Ich bin unsichtbar, {t}.'); }
+  if (/vollbild\s+(an|ein)/.test(t)) { settings.fullscreen = true; ctx.set?.('fullscreen'); return ok(); }
+  if (/vollbild\s+aus/.test(t)) { settings.fullscreen = false; ctx.set?.('fullscreen'); return ok(); }
+  if (/(sperr\w*\s+(den\s+)?(pc|computer|rechner|bildschirm)|(pc|computer|bildschirm)\s+sperren)/.test(t)) { setTimeout(() => invoke('power', { action: 'lock' }), 1200); return 'Gesperrt.'; }
+  if (/((pc|computer|rechner)\s+(herunterfahren|runterfahren|ausschalten|aus)|fahr\w*\s+(den\s+)?(pc|computer|rechner)\s+runter|^herunterfahren)/.test(t)) {
+    return confirmAction('Soll ich den PC wirklich herunterfahren?', () => { setTimeout(() => invoke('power', { action: 'shutdown' }), 2500); return sir('Gute Nacht, {t}.'); });
+  }
+  if (/((pc|computer|rechner)\s+neu\s*starten|neustart)/.test(t)) {
+    return confirmAction('Soll ich den PC wirklich neu starten?', () => { setTimeout(() => invoke('power', { action: 'restart' }), 2500); return 'Bis gleich.'; });
+  }
+  if (/(standby|energiesparmodus|schlafmodus|ruhezustand)/.test(t)) {
+    return confirmAction('Soll ich den PC in den Energiesparmodus schicken?', () => { setTimeout(() => invoke('power', { action: 'sleep' }), 2500); return 'Schlafen Sie gut.'; });
+  }
+  if (/(beende dich|programm beenden|homescreen beenden|schließ dich)/.test(t)) {
+    return confirmAction('Soll ich den Homescreen wirklich beenden?', () => { setTimeout(() => invoke('quit_app'), 2000); return sir('Bis bald, {t}.'); });
+  }
+  if (/(was kannst du|hilfe|welche befehle)/.test(t)) {
+    return 'Ich kann Musik steuern und Künstler auf Spotify spielen, Programme und Spiele öffnen, Timer und Wecker stellen, Notizen und Aufgaben anlegen, Farben und Profile wechseln, die Lautstärke regeln und Ihnen das Wetter sagen.';
   }
 
   // Uhrzeit, Datum
@@ -318,17 +395,35 @@ async function local(raw) {
     const md = state.media;
     return md?.title ? `Das ist ${md.title}${md.artist ? ' von ' + md.artist : ''}.` : 'Gerade läuft keine Musik.';
   }
-  if ((m = t.match(/^(?:spiel|spiele|spiel mal|play)\s+(.+?)(?:\s+(?:auf|bei|in|mit) spotify)?$/)) && !/^(league|valorant|lol|minecraft|fortnite)\b/.test(m[1])) {
-    const q = m[1].replace(/^(das lied|den song|das album|die playlist|musik von)\s+/, '');
+  if (/(zufallswiedergabe|shuffle|mischen)/.test(t) && SP.connected()) {
+    const on = !/(aus|stopp|beenden)/.test(t);
+    try { await SP.api('PUT', `/me/player/shuffle?state=${on}`); return ok(); } catch { return 'Das kann ich leider nicht. Spotify muss dafür laufen.'; }
+  }
+  // "Spiel Musik von Linkin Park", "Spiel was von Apache 207", "Spiel meine Playlist Gym", "Spiel Numb"
+  if ((m = t.match(/^(spiel|spiele|spiel mal|play|leg|mach)\s+(.+?)(?:\s+(?:auf|bei|in|mit) spotify)?(?:\s+(?:an|auf|ab))?$/)) && !(m[1] === 'mach' && !/^(musik|lieder|songs|was|etwas)\s/.test(m[2])) && !/^(league|valorant|lol|minecraft|fortnite)\b/.test(m[2]) && (m = [m[0], m[2]])) {
+    const what = m[1];
+    const artist = (what.match(/^(?:musik|lieder|songs|was|etwas|sachen|die hits|hits|das beste|alles)\s+(?:von|vom)\s+(.+)$/) || what.match(/^(?:von|vom)\s+(.+)$/))?.[1];
+    const pl = what.match(/^(?:meine\s+|die\s+)?playlist\s+(.+)$/)?.[1];
+    const q = (artist || pl || what).replace(/^(das lied|den song|das album|die playlist|meine playlist)\s+/, '').trim();
     if (SP.connected()) {
       try {
+        if (pl) {
+          const N = (x) => x.toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
+          const mine = await SP.myPlaylists();
+          const hit = mine.find((p) => N(p.name) === N(q)) || mine.find((p) => N(p.name).includes(N(q)) || N(q).includes(N(p.name)));
+          if (hit) { await SP.play(hit.uri); return `Playlist ${hit.name}.`; }
+        }
+        if (artist) {
+          const a = (await SP.searchArtist(q))[0];
+          if (a) { await SP.play(a.uri); return sir(`Musik von ${a.name}. Viel Vergnügen, {t}.`); }
+        }
         const r = await SP.search(q);
-        const hit = /playlist/.test(m[1]) ? r.playlists[0] || r.tracks[0] : r.tracks[0] || r.playlists[0];
+        const hit = pl ? r.playlists[0] || r.tracks[0] : r.tracks[0] || r.playlists[0];
         if (hit) { await SP.play(hit.uri); return `${hit.name}${hit.sub ? ' von ' + hit.sub : ''}.`; }
-      } catch { /* weiter */ }
+      } catch { /* weiter mit Spotify-Suche */ }
     }
     await SP.openSearch(q);
-    return `Ich habe „${q}“ in Spotify gesucht.`;
+    return SP.connected() ? `Ich habe „${q}“ in Spotify gesucht.` : `Ich habe „${q}“ in Spotify gesucht. Zum direkten Abspielen bitte Spotify in den Einstellungen verbinden.`;
   }
 
   // Fokus, Profile, Seiten
@@ -343,12 +438,12 @@ async function local(raw) {
   }
 
   // Programme, Spiele, Seiten oeffnen
-  if ((m = t.match(/^(?:öffne|öffnen|starte|start|zeig mir|zeige|zeig|mach)\s+(.+?)(?:\s+(?:auf|an))?$/))) {
+  if ((m = t.match(/^(?:öffne|öffnen|starte|start|zeig mir|zeige|zeig)\s+(.+?)(?:\s+(?:auf|an))?$/) || t.match(/^mach\s+(.+?)\s+(?:auf|an)$/))) {
     const name = m[1].replace(/^(das|die|den|mein|meine|meinen)\s+/, '');
     if (ctx.page(name)) return ok();
     const label = await ctx.open(name);
     if (label) return sir(pick([`${label} startet, {t}.`, `Ich öffne ${label}.`]));
-    if (!J().apiKey) return `${name.replace(/^./, (c) => c.toUpperCase())} habe ich auf diesem PC nicht gefunden.`;
+    return `Das kann ich leider nicht. ${name.replace(/^./, (c) => c.toUpperCase())} habe ich auf diesem PC nicht gefunden.`;
   }
   return null;
 }
@@ -357,7 +452,7 @@ async function local(raw) {
 async function ai(text) {
   const key = (J().apiKey || '').trim();
   if (!key) {
-    return sir('Dafür bräuchte ich einen Claude-Schlüssel in den Einstellungen, {t}. Musik, Timer, Wetter, Lautstärke und Programme starten klappen aber auch ohne.');
+    return 'Das kann ich leider nicht.';
   }
   const now = new Date();
   const w = state.weather?.current;

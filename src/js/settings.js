@@ -2,6 +2,7 @@
 import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings, PROFILE_ICONS, exportDesign, parseDesign, applyDesign } from './store.js';
+import * as SP from './spotify.js';
 import { VAL_REGIONS, parseTrackerUrl, riotIdFromClient, loadValorant, syncSteam, trackerUrl } from './data2.js';
 import { EFFECTS } from './effects.js';
 import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS, parseProfileUrl } from './data.js';
@@ -237,8 +238,22 @@ function show(tab) {
             1. In Discord: <b>Servereinstellungen → Widget</b> → „Server-Widget aktivieren“ einschalten.<br>
             2. Auf derselben Seite steht die <b>Server-ID</b> → kopieren und oben einfügen.<br>
             Hinweis: Discord erlaubt fremden Programmen keinen Zugriff auf deine private Freundesliste. Der Server-Weg ist der offizielle und sichere.</div>
-          <div class="section-label">Spotify</div>
-          <div class="help">Hier musst du <b>nichts einrichten</b>. Der Homescreen liest den aktuellen Song über die Windows-Mediensteuerung aus (dieselbe, die beim Drücken der Lautstärketasten erscheint). Starte einfach Musik in der Spotify-App. Play/Pause/Weiter funktionieren auch, und andere Player (z. B. YouTube im Browser) werden ebenfalls erkannt.</div>`;
+          <div class="section-label">Spotify: aktueller Song</div>
+          <div class="help">Für die Anzeige des aktuellen Songs musst du <b>nichts einrichten</b>. Der Homescreen liest den aktuellen Song über die Windows-Mediensteuerung aus (dieselbe, die beim Drücken der Lautstärketasten erscheint). Starte einfach Musik in der Spotify-App. Play/Pause/Weiter funktionieren auch, und andere Player (z. B. YouTube im Browser) werden ebenfalls erkannt.</div>
+          <div class="section-label">Spotify-Suche & Playlists</div>`
+        + row('Status', SP.connected() ? 'Verbunden. Suche und Playlists erscheinen im Widget „Spotify-Suche & Playlists“.' : 'Nicht verbunden. Die Suche öffnet dann die Spotify-App.',
+          SP.connected() ? `<button class="btn danger" id="spOff">Trennen</button>` : `<button class="btn primary" id="spOn">${icon('music')} Spotify verbinden</button>`)
+        + row('Client-ID', 'Aus deiner Spotify-App auf developer.spotify.com (siehe Anleitung unten).', `<input class="input" id="spId" value="${esc(settings.spotify.clientId)}" placeholder="32 Zeichen, z. B. 1a2b3c…">`)
+        + `<div class="help"><b>Einmalig einrichten (ca. 3 Minuten):</b><br>
+            1. Öffne <code>developer.spotify.com/dashboard</code> und melde dich mit deinem Spotify-Konto an.<br>
+            2. <b>„Create app“</b> klicken. Name z. B. „Homescreen“, Beschreibung egal.<br>
+            3. Bei <b>Redirect URIs</b> genau das eintragen: <code>${SP.REDIRECT}</code> und auf <b>Add</b> klicken.<br>
+            4. Bei „Which API/SDKs are you planning to use?“ <b>Web API</b> anhaken, Bedingungen akzeptieren, <b>Save</b>.<br>
+            5. In der App auf <b>Settings</b> → die <b>Client ID</b> kopieren und oben einfügen → „Spotify verbinden“.<br>
+            <b>Wichtig:</b> Spotify verlangt dafür seit 2026 ein <b>Premium-Konto</b>. Deine Freunde machen sich am besten jeweils ihre eigene App, oder du trägst sie in deiner App unter <b>User Management</b> ein (max. 5 Personen).</div>
+          <div class="section-label">Playlists anheften (geht auch ohne Verbindung)</div>
+          ${settings.spotify.pinned.map((p, i) => `<div class="add-row" style="margin-bottom:6px"><input class="grow" data-spn="${i}" value="${esc(p.name)}"><span style="color:var(--dim);font-size:11.5px;align-self:center">${esc(p.uri)}</span><button class="icon-btn" data-spdel="${i}">${icon('trash')}</button></div>`).join('')}
+          <div class="add-row"><input class="grow" id="spLink" placeholder="Playlist-Link (open.spotify.com/playlist/…)"><input id="spName" placeholder="Name" style="width:160px"><button class="btn small primary" id="spAdd">${icon('plus')} Anheften</button></div>`;
       break;
     case 'league':
       html = head('League of Legends', 'Rang, Winrate und letzte Spiele. Funktioniert ohne Schlüssel: Die Daten kommen direkt aus deinem League-Client.')
@@ -485,6 +500,27 @@ function bind(tab) {
   if (tab === 'discord') {
     const inp = content.querySelector('[data-text="discordServer"]');
     inp.onchange = () => refreshDiscord();
+    $('#spId').onchange = (e) => { settings.spotify.clientId = e.target.value.trim(); saveSettings('spotify'); };
+    const on = $('#spOn');
+    if (on) on.onclick = async () => {
+      settings.spotify.clientId = $('#spId').value.trim(); saveSettings('spotify');
+      if (!settings.spotify.clientId) return toast('Bitte zuerst die Client-ID eintragen (Anleitung unten)', true);
+      if (!isApp) return toast('Nur im Programm verfügbar');
+      on.disabled = true; on.textContent = 'Bitte im Browser anmelden …';
+      try { await SP.connect(); toast('Spotify ist verbunden!'); window.dispatchEvent(new Event('spotify-changed')); }
+      catch (e) { toast(String(e.message || e).includes('TIMEOUT') ? 'Anmeldung hat zu lange gedauert, bitte nochmal' : 'Verbinden fehlgeschlagen: ' + (e.message || e), true); }
+      show('discord');
+    };
+    const off = $('#spOff');
+    if (off) off.onclick = () => { SP.disconnect(); window.dispatchEvent(new Event('spotify-changed')); show('discord'); };
+    $$('[data-spn]').forEach((el) => (el.onchange = () => { settings.spotify.pinned[+el.dataset.spn].name = el.value.trim(); saveSettings('spotify'); window.dispatchEvent(new Event('spotify-changed')); }));
+    $$('[data-spdel]').forEach((el) => (el.onclick = () => { settings.spotify.pinned.splice(+el.dataset.spdel, 1); saveSettings('spotify'); window.dispatchEvent(new Event('spotify-changed')); show('discord'); }));
+    $('#spAdd').onclick = () => {
+      const uri = SP.toUri($('#spLink').value);
+      if (!uri) return toast('Link nicht erkannt. In Spotify: Rechtsklick auf die Playlist → Teilen → Link kopieren.', true);
+      settings.spotify.pinned.push({ uri, name: $('#spName').value.trim() || 'Playlist' });
+      saveSettings('spotify'); window.dispatchEvent(new Event('spotify-changed')); show('discord');
+    };
   }
 
   if (tab === 'design') {

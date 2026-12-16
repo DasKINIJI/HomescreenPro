@@ -322,6 +322,113 @@ fn reveal_file(path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Allgemeine Web-Anfrage (GET/POST/PUT) fuer Spotify. Gibt Statuscode und Text zurueck.
+#[tauri::command]
+async fn http_request(
+    method: String,
+    url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    body: Option<String>,
+) -> Result<(u16, String), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !url.starts_with("https://") {
+            return Err("Nur https-Adressen sind erlaubt".to_string());
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(15)))
+            .build()
+            .into();
+        let h = headers.unwrap_or_default();
+        let resp = match method.to_uppercase().as_str() {
+            "GET" | "DELETE" => {
+                let mut r = if method.eq_ignore_ascii_case("GET") { agent.get(&url) } else { agent.delete(&url) };
+                for (k, v) in &h {
+                    r = r.header(k.as_str(), v.as_str());
+                }
+                r.call()
+            }
+            m => {
+                let mut r = match m {
+                    "PUT" => agent.put(&url),
+                    _ => agent.post(&url),
+                };
+                for (k, v) in &h {
+                    r = r.header(k.as_str(), v.as_str());
+                }
+                r.send(body.unwrap_or_default())
+            }
+        };
+        let mut resp = resp.map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let text = resp.body_mut().with_config().limit(10 * 1024 * 1024).read_to_string().unwrap_or_default();
+        Ok((status, text))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// PKCE-Werte fuer die Spotify-Anmeldung (Zufallswert + SHA-256).
+#[tauri::command]
+fn pkce_pair() -> Result<(String, String), String> {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let mut buf = [0u8; 48];
+    getrandom::fill(&mut buf).map_err(|e| e.to_string())?;
+    let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let verifier = enc.encode(buf);
+    let challenge = enc.encode(Sha256::digest(verifier.as_bytes()));
+    Ok((verifier, challenge))
+}
+
+/// Oeffnet die Spotify-Anmeldung im Browser und wartet (max. 3 Minuten) auf die Rueckleitung
+/// an http://127.0.0.1:8898/callback. Gibt die Adresszeile (mit ?code=...) zurueck.
+#[tauri::command]
+async fn oauth_wait(auth_url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:8898").map_err(|e| format!("Port 8898 belegt: {e}"))?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        tauri_plugin_opener::open_url(&auth_url, None::<&str>).map_err(|e| e.to_string())?;
+        let start = std::time::Instant::now();
+        loop {
+            if start.elapsed().as_secs() > 180 {
+                return Err("TIMEOUT".into());
+            }
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut buf = [0u8; 8192];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let line = req.lines().next().unwrap_or("").to_string();
+                    let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    if !path.starts_with("/callback") {
+                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        continue;
+                    }
+                    let ok = path.contains("code=");
+                    let html = format!(
+                        "<!doctype html><meta charset=utf-8><body style=\"background:#0b0b0e;color:#eee;font-family:Segoe UI,sans-serif;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h1 style=\"color:#1db954\">{}</h1><p>Du kannst dieses Fenster jetzt schlie&szlig;en und zum Homescreen zur&uuml;ckkehren.</p></div>",
+                        if ok { "Spotify ist verbunden!" } else { "Anmeldung abgebrochen" }
+                    );
+                    let _ = stream.write_all(
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", html.len(), html).as_bytes(),
+                    );
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn net_stats(state: State<AppState>) -> extras::NetStats {
     state.net.lock().unwrap().stats()
@@ -617,7 +724,10 @@ fn main() {
             focus_mode,
             mute_apps,
             voice_listen,
-            reveal_file
+            reveal_file,
+            http_request,
+            pkce_pair,
+            oauth_wait
         ])
         .run(tauri::generate_context!())
         .expect("Homescreen konnte nicht gestartet werden");

@@ -81,6 +81,8 @@ Google-Kalender einblenden: Einstellungen → Kalender (dort steht, wo du die IC
 
 **Statistik**: Seite „Statistik“ links: Spielzeit, aktive Zeit am PC, erledigte To-dos und Gewohnheiten der Woche, mit Vergleich zur Vorwoche.
 
+**Spotify-Suche & Playlists**: Im Widget oben suchen. Ohne Verbindung öffnet sich die Suche in der Spotify-App, und Playlists kannst du per Link anheften. Mit Verbindung (Einstellungen → Discord & Spotify, braucht Spotify Premium und eine kostenlose Client-ID) erscheinen Treffer und deine Playlists direkt im Widget, ein Klick spielt ab.
+
 **Design teilen**: Einstellungen → Sichern & Teilen → „Design-Code kopieren“ und an Freunde schicken. Die fügen ihn dort ein und klicken „Übernehmen“. Name, Notizen, Spiele und Accounts werden dabei nicht geteilt.
 
 ## 5. Sicherung

@@ -346,7 +346,7 @@ export async function loadStreams() {
         item.url = `https://www.twitch.tv/${name}`;
         const up = await invoke('fetch_text', { url: `https://decapi.me/twitch/uptime/${encodeURIComponent(name)}` });
         item.live = !/offline|not found|error/i.test(up);
-        item.uptime = item.live ? up.replace(/, \d+ seconds?/, '') : '';
+        item.uptime = item.live ? up.replace(/, \d+ seconds?/, '').replace(/(\d+) days?/, '$1 T.').replace(/(\d+) hours?/, '$1 Std.').replace(/(\d+) minutes?/, '$1 Min.').replace(/,/g, '') : '';
         if (item.live) {
           item.title = await invoke('fetch_text', { url: `https://decapi.me/twitch/title/${encodeURIComponent(name)}` }).catch(() => '');
           item.game = await invoke('fetch_text', { url: `https://decapi.me/twitch/game/${encodeURIComponent(name)}` }).catch(() => '');

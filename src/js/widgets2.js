@@ -338,10 +338,10 @@ export const WIDGETS2 = {
         }
         const list = [...state.streams].sort((a, b) => b.live - a.live);
         body.innerHTML = `<div class="streams">${list.map((s) => `
-          <button class="stream ${s.live ? 'live' : ''}" data-url="${esc(s.url)}">
+          <button class="stream ${s.live ? 'live' : ''}" data-url="${esc(s.url)}" title="${esc([s.name, s.game, s.title].filter(Boolean).join(' · '))}">
             <span class="plat ${s.platform}">${s.platform === 'Twitch' ? 'TW' : 'YT'}</span>
-            <span class="st-txt"><b>${esc(s.name)}</b><small>${s.error ? 'nicht erreichbar' : s.live ? esc([s.game, s.title].filter(Boolean).join(' · ') || 'live') : 'offline'}</small></span>
-            ${s.live ? `<span class="live-badge">LIVE${s.uptime ? ' · ' + esc(s.uptime) : ''}</span>` : ''}
+            <span class="st-txt"><b>${esc(s.name)}${s.live && s.uptime ? ` <em class="st-up">seit ${esc(s.uptime)}</em>` : ''}</b><small>${s.error ? 'nicht erreichbar' : s.live ? esc([s.game, s.title].filter(Boolean).join(' · ') || 'live') : 'offline'}</small></span>
+            ${s.live ? '<span class="live-badge">LIVE</span>' : ''}
           </button>`).join('') || '<div class="empty">Wird geladen …</div>'}</div>`;
         body.querySelectorAll('[data-url]').forEach((b) => (b.onclick = () => invoke('launch', { target: b.dataset.url, args: '' })));
       };

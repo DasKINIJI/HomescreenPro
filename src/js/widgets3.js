@@ -6,6 +6,7 @@ import { state, on, dayKey, pad } from './data.js';
 import { loadValorant, loadLolNews, activeValAccount, trackerUrl, valTier, valTierIcon } from './data2.js';
 import { toast, openSettings } from './ui.js';
 import { esc } from './widgets.js';
+import * as SP from './spotify.js';
 
 const T = window.__TAURI__;
 const fileSrc = (p) => (T?.core?.convertFileSrc ? T.core.convertFileSrc(p) : p);
@@ -283,6 +284,65 @@ export const WIDGETS3 = {
       const h = () => draw();
       window.addEventListener('habits-changed', h); window.addEventListener('todos-changed', h);
       return () => { a(); b(); c(); window.removeEventListener('habits-changed', h); window.removeEventListener('todos-changed', h); };
+    },
+  },
+  // ---------------------------------------------------------------- Spotify-Suche & Playlists
+  spotify: {
+    mount(body, head) {
+      head.querySelector('.title').textContent = 'Spotify';
+      head.querySelector('.actions').innerHTML = `<div class="seg"><button data-v="pl" class="on">Playlists</button><button data-v="res">Suche</button></div><button class="icon-btn" data-s title="Einstellungen">${icon('settings')}</button>`;
+      head.querySelector('[data-s]').onclick = () => openSettings('discord');
+      let view = 'pl', q = '', res = null, lists = null, err = '', t;
+      const setView = (v) => { view = v; head.querySelectorAll('[data-v]').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); drawList(); };
+      head.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
+      body.innerHTML = `<form class="sp-search"><span>${icon('search')}</span><input placeholder="Song, Künstler oder Playlist suchen …" autocomplete="off" spellcheck="false"><button class="btn small" type="submit">Suchen</button></form><div class="sp-list"></div>`;
+      const inp = body.querySelector('input');
+      const listEl = body.querySelector('.sp-list');
+      const row = (it) => `<button class="sp-row" data-uri="${esc(it.uri)}" title="Abspielen">
+          ${it.img ? `<img src="${esc(it.img)}" alt="" loading="lazy">` : `<span class="ph">${icon('music')}</span>`}
+          <span class="sp-t"><b>${esc(it.name)}</b><small>${esc(it.sub || '')}</small></span><span class="sp-play">${icon('play')}</span></button>`;
+      const drawList = () => {
+        const con = SP.connected();
+        if (view === 'res') {
+          if (!q) { listEl.innerHTML = '<div class="empty">Tippe oben etwas ein und drücke Enter.</div>'; }
+          else if (!con) { listEl.innerHTML = `<div class="empty">Die Suche wurde in der Spotify-App geöffnet.<span>Tipp: Verbinde Spotify in den Einstellungen, dann erscheinen die Treffer direkt hier.</span></div>`; }
+          else if (err) listEl.innerHTML = `<div class="empty" style="color:var(--warn)">${esc(err)}</div>`;
+          else if (!res) listEl.innerHTML = '<div class="empty">Suche …</div>';
+          else listEl.innerHTML = (res.tracks.length ? `<div class="section-label" style="margin:4px 0">Songs</div>${res.tracks.map(row).join('')}` : '')
+            + (res.playlists.length ? `<div class="section-label" style="margin:10px 0 4px">Playlists</div>${res.playlists.map(row).join('')}` : '')
+            || '<div class="empty">Nichts gefunden</div>';
+        } else {
+          const pinned = settings.spotify.pinned.map((p) => ({ uri: p.uri, name: p.name, sub: 'angeheftet', img: '' }));
+          const all = [...(lists || []), ...pinned.filter((p) => !(lists || []).find((l) => l.uri === p.uri))];
+          listEl.innerHTML = all.length ? all.map(row).join('')
+            : con ? `<div class="empty">${lists ? 'Keine Playlists gefunden' : err ? esc(err) : 'Lade deine Playlists …'}</div>`
+            : `<div class="empty"><b style="color:var(--text)">Deine Playlists anzeigen</b>Verbinde Spotify einmal in den Einstellungen. Oder hefte Playlists per Link an (Rechtsklick auf die Playlist in Spotify → Teilen → Link kopieren).<button class="btn small primary" data-set>Einrichten</button></div>`;
+          const set = listEl.querySelector('[data-set]'); if (set) set.onclick = () => openSettings('discord');
+        }
+        listEl.querySelectorAll('[data-uri]').forEach((b) => (b.onclick = async () => {
+          const direct = await SP.play(b.dataset.uri).catch(() => false);
+          toast(direct ? 'Wird abgespielt' : 'In Spotify geöffnet');
+        }));
+      };
+      const runSearch = async () => {
+        q = inp.value.trim(); if (!q) return;
+        setView('res');
+        if (!SP.connected()) { SP.openSearch(q); return; }
+        res = null; err = ''; drawList();
+        try { res = await SP.search(q); } catch (e) { err = 'Suche fehlgeschlagen: ' + e.message; }
+        drawList();
+      };
+      body.querySelector('form').onsubmit = (e) => { e.preventDefault(); runSearch(); };
+      inp.oninput = () => { if (!SP.connected()) return; clearTimeout(t); t = setTimeout(() => { if (inp.value.trim().length >= 2) runSearch(); }, 450); };
+      const loadLists = async () => {
+        if (!SP.connected()) { drawList(); return; }
+        try { lists = await SP.myPlaylists(); err = ''; } catch (e) { err = 'Playlists konnten nicht geladen werden: ' + e.message; }
+        drawList();
+      };
+      drawList(); loadLists();
+      const h = () => { lists = null; loadLists(); };
+      window.addEventListener('spotify-changed', h);
+      return () => window.removeEventListener('spotify-changed', h);
     },
   },
 };

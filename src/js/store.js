@@ -20,8 +20,9 @@ export const WIDGETS = {
   habits:   { name: 'Gewohnheiten',      icon: 'flame' },
   gallery:  { name: 'Screenshots',       icon: 'image' },
   stats:    { name: 'Wochenrückblick',   icon: 'chart' },
+  spotify:  { name: 'Spotify-Suche & Playlists', icon: 'music' },
 };
-const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l', valorant: 'm', lolnews: 'm', habits: 'm', gallery: 'm', stats: 'f' };
+const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l', valorant: 'm', lolnews: 'm', habits: 'm', gallery: 'm', stats: 'f', spotify: 'm' };
 // Diese neuen Widgets starten ausgeblendet (ueber „Layout“ einblendbar)
 const NEW_OFF = ['stats'];
 
@@ -53,6 +54,7 @@ const DEFAULTS = {
   valorant: { accounts: [], active: 0, apiKey: '' },
   steam: { auto: true, dir: '', hidden: [] },
   gallery: { dirs: [] },
+  spotify: { clientId: '', pinned: [] },
   focus: { withPomodoro: true, dnd: true, muteDiscord: false, hidePanel: true },
   profiles: [],
   activeProfile: 'gaming',

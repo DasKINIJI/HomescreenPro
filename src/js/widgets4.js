@@ -3,7 +3,7 @@ import { icon } from './icons.js';
 import { settings } from './store.js';
 import { on } from './data.js';
 import { openSettings, toast } from './ui.js';
-import { esc } from './widgets.js';
+import { esc, firstChar } from './widgets.js';
 import { feed, loadFeed, isFresh, validCode, sendWish } from './friends.js';
 import { playSound } from './features.js';
 import { invoke } from './api.js';
@@ -34,7 +34,7 @@ export const WIDGETS4 = {
           const fresh = isFresh(x);
           const status = fresh ? (x.g ? `spielt <b>${esc(x.g)}</b> <small>${dur(x.s)}</small>` : 'online') : `zuletzt ${ago(x.t)}${x.g ? ' · ' + esc(x.g) : ''}`;
           const bday = x.b && !x.self && Date.now() - x.t < 24 * 3600 * 1000;
-          return `<div class="fr-row ${fresh ? (x.g ? 'playing' : 'online') : 'off'}"><span class="fr-av">${esc(x.n.slice(0, 1).toUpperCase())}</span><div><b>${esc(x.n)}${x.self ? ' <small>(du)</small>' : ''}</b><span>${status}</span>${bday ? `<span class="fr-bd">🎂 hat heute Geburtstag <button class="btn small" data-wish="${esc(x.i)}">Gratulieren</button></span>` : ''}</div></div>`;
+          return `<div class="fr-row ${fresh ? (x.g ? 'playing' : 'online') : 'off'}"><span class="fr-av">${esc(firstChar(x.n).toUpperCase())}</span><div><b>${esc(x.n)}${x.self ? ' <small>(du)</small>' : ''}</b><span>${status}</span>${bday ? `<span class="fr-bd">🎂 hat heute Geburtstag <button class="btn small" data-wish="${esc(x.i)}">Gratulieren</button></span>` : ''}</div></div>`;
         }).join('')}</div>${feed.error ? `<div class="help warn">${esc(feed.error)}</div>` : ''}`;
       };
       body.addEventListener('click', (e) => {
@@ -64,9 +64,9 @@ export const WIDGETS4 = {
           return;
         }
         body.innerHTML = `<div class="spad">${list.map((s, i) => `<button class="spad-tile" data-i="${i}" style="--c:${esc(s.color || 'var(--accent)')}"><span class="e">${esc(s.emoji || '🔊')}</span><span class="n">${esc(s.name)}</span></button>`).join('')}</div>`;
-        body.querySelectorAll('[data-i]').forEach((b) => (b.onclick = async () => {
+        body.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => {
           b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 300);
-          if (!(await playSound(list[+b.dataset.i]))) toast('Sound konnte nicht abgespielt werden', true);
+          playSound(list[+b.dataset.i]); // Fehler meldet playSound selbst mit Grund
         }));
       };
       draw();

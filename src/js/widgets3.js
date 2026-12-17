@@ -2,13 +2,13 @@
 import { icon } from './icons.js';
 import { invoke, isApp, fileSrc } from './api.js';
 import { settings, saveSettings, habits, saveHabits, playtime, usage, todoLog, uid } from './store.js';
-import { state, on, dayKey, pad } from './data.js';
+import { state, on, dayKey, pad, playEntries } from './data.js';
 import { loadValorant, loadLolNews, activeValAccount, trackerUrl, valTier, valTierIcon } from './data2.js';
-import { toast, openSettings } from './ui.js';
-import { esc } from './widgets.js';
+import { toast, openSettings, syncInert, launchFailed } from './ui.js';
+import { esc, firstChar } from './widgets.js';
 import * as SP from './spotify.js';
 
-const open = (url) => invoke('launch', { target: url, args: '' });
+const open = (url, name = 'Der Link') => invoke('launch', { target: url, args: '' }).catch((e) => launchFailed(name, e));
 
 function ago(ts) {
   if (!ts) return '';
@@ -74,7 +74,7 @@ export const WIDGETS3 = {
           <button class="icon-btn" data-s title="Accounts verwalten">${icon('settings')}</button>`;
         const sel = head.querySelector('[data-acc]');
         if (sel) sel.onchange = () => { settings.valorant.active = +sel.value; saveSettings('valorant'); loadValorant(); };
-        head.querySelector('[data-tr]').onclick = () => { const a = activeValAccount(); if (!a) return openSettings('valorant'); open(trackerUrl(a.riotId)); };
+        head.querySelector('[data-tr]').onclick = () => { const a = activeValAccount(); if (!a) return openSettings('valorant'); open(trackerUrl(a.riotId), 'tracker.gg'); };
         head.querySelector('[data-r]').onclick = () => loadValorant();
         head.querySelector('[data-s]').onclick = () => openSettings('valorant');
       };
@@ -135,7 +135,7 @@ export const WIDGETS3 = {
               ${n.image ? `<img src="${esc(n.image)}" alt="" loading="lazy" data-err="remove">` : `<span class="ph">${icon('news')}</span>`}
               <span class="nt"><b>${esc(n.title)}</b><small>${[n.category, date(n.date)].filter(Boolean).map(esc).join(' · ')}</small></span>
             </button>`).join('')}</div>`;
-        body.querySelectorAll('[data-u]').forEach((b) => (b.onclick = () => open(b.dataset.u)));
+        body.querySelectorAll('[data-u]').forEach((b) => (b.onclick = () => open(b.dataset.u, 'Der Artikel')));
       };
       draw();
       return on('lolnews', draw);
@@ -147,6 +147,8 @@ export const WIDGETS3 = {
     mount(body, head) {
       head.querySelector('.title').textContent = 'Gewohnheiten';
       let edit = false;
+      // Wochenrueckblick und Lounge sollen Aenderungen sofort zeigen
+      const changed = () => window.dispatchEvent(new Event('habits-changed'));
       head.querySelector('.actions').innerHTML = `<button class="icon-btn" data-e title="Bearbeiten">${icon('edit')}</button>`;
       head.querySelector('[data-e]').onclick = () => { edit = !edit; draw(); };
       const draw = () => {
@@ -154,20 +156,25 @@ export const WIDGETS3 = {
         const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return d; });
         if (edit) {
           body.innerHTML = `<div class="hb-edit">${habits.list.map((h, i) => `
-              <div class="add-row"><input class="emoji" data-i="${i}" data-f="icon" value="${esc(h.icon)}" maxlength="4"><input class="grow" data-i="${i}" data-f="name" value="${esc(h.name)}">
+              <div class="add-row"><input class="emoji" data-i="${i}" data-f="icon" value="${esc(h.icon)}" maxlength="16"><input class="grow" data-i="${i}" data-f="name" value="${esc(h.name)}">
               <input type="number" min="1" max="50" data-i="${i}" data-f="goal" value="${h.goal}" title="Ziel pro Tag" style="width:62px"><input data-i="${i}" data-f="unit" value="${esc(h.unit || '')}" placeholder="Einheit" style="width:80px">
               <button class="icon-btn" data-del="${i}">${icon('trash')}</button></div>`).join('')}
-            <form class="add-row"><input class="emoji" value="⭐" maxlength="4"><input class="grow" placeholder="Neue Gewohnheit, z. B. Lesen" required><button class="btn small primary">${icon('plus')}</button></form>
+            <form class="add-row"><input class="emoji" value="⭐" maxlength="16"><input class="grow" placeholder="Neue Gewohnheit, z. B. Lesen" required><button class="btn small primary">${icon('plus')}</button></form>
             <button class="btn small" data-done style="margin-top:8px">${icon('check')} Fertig</button></div>`;
           body.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => {
-            const h = habits.list[+el.dataset.i];
-            h[el.dataset.f] = el.dataset.f === 'goal' ? Math.max(1, +el.value || 1) : el.value.trim();
-            saveHabits();
+            const h = habits.list[+el.dataset.i], f = el.dataset.f, old = h[f];
+            // Symbol: genau ein Emoji (auch zusammengesetzte wie 🏋️‍♂️ bleiben ganz)
+            h[f] = f === 'goal' ? Math.max(1, +el.value || 1) : f === 'icon' ? firstChar(el.value.trim()) : el.value.trim();
+            // Name und Symbol nie leer speichern
+            if ((f === 'name' || f === 'icon') && !h[f]) { h[f] = old || (f === 'name' ? 'Gewohnheit' : '⭐'); el.value = h[f]; }
+            saveHabits(); changed();
           }));
-          body.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { habits.list.splice(+b.dataset.del, 1); saveHabits(); draw(); }));
+          body.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { habits.list.splice(+b.dataset.del, 1); saveHabits(); draw(); changed(); }));
           body.querySelector('form').onsubmit = (e) => {
             e.preventDefault(); const [ic, nm] = e.target.querySelectorAll('input');
-            habits.list.push({ id: uid(), name: nm.value.trim(), icon: ic.value || '⭐', goal: 1, unit: '' }); saveHabits(); draw();
+            const name = nm.value.trim();
+            if (!name) { nm.value = ''; nm.focus(); return; }
+            habits.list.push({ id: uid(), name, icon: firstChar(ic.value.trim()) || '⭐', goal: 1, unit: '' }); saveHabits(); draw(); changed();
           };
           body.querySelector('[data-done]').onclick = () => { edit = false; draw(); };
           return;
@@ -220,6 +227,7 @@ export const WIDGETS3 = {
       const draw = () => {
         const L = list().slice(0, opts?.full ? 120 : 9);
         if (!loaded) { body.innerHTML = '<div class="empty">Suche Screenshots …</div>'; return; }
+        if (!L.length && items.length) { body.innerHTML = `<div class="empty">${filter === 'vid' ? 'Keine Clips gefunden. Es gibt nur Bilder.' : 'Keine Bilder gefunden. Es gibt nur Clips.'}</div>`; return; }
         if (!L.length) {
           body.innerHTML = `<div class="empty"><b style="color:var(--text)">Noch keine Screenshots gefunden</b>Gesucht wird in Bilder\\Screenshots (Win + Druck), Videos\\Captures (Win + Alt + Druck), Videos (NVIDIA) und in deinen Steam-Screenshots.<button class="btn small" data-set>Eigenen Ordner hinzufügen</button></div>`;
           body.querySelector('[data-set]').onclick = () => openSettings('gallery'); return;
@@ -253,11 +261,11 @@ export const WIDGETS3 = {
         const r = days.map((d) => {
           const k = dayKey(d);
           const done = habits.list.filter((h) => (habits.log[k]?.[h.id] || 0) >= h.goal).length;
-          return { d, k, play: sumObj(playtime[k]), pc: usage[k] || 0, todos: todoLog[k] || 0, habits: done };
+          return { d, k, play: playEntries(playtime[k]).reduce((a, [, s]) => a + s, 0), pc: usage[k] || 0, todos: todoLog[k] || 0, habits: done };
         });
         const tot = (f) => r.reduce((a, x) => a + x[f], 0);
         const games = {};
-        for (const x of r) for (const [id, s] of Object.entries(playtime[x.k] || {})) games[id] = (games[id] || 0) + s;
+        for (const x of r) for (const [id, s] of playEntries(playtime[x.k])) games[id] = (games[id] || 0) + s;
         return { r, play: tot('play'), pc: tot('pc'), todos: tot('todos'), habits: tot('habits'), games };
       };
       const diff = (a, b, fmt) => {
@@ -273,7 +281,7 @@ export const WIDGETS3 = {
         head.querySelector('.wk-lbl').textContent = off === 0 ? 'Diese Woche' : off === -1 ? 'Letzte Woche' : `${days[0].d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })}–${days[6].d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })}`;
         head.querySelector('[data-next]').disabled = off >= 0;
         const max = Math.max(3600, ...days.map((x) => Math.max(x.pc, x.play)));
-        const habitMax = habits.list.length * 7;
+        const habitMax = habits.list.length * (off === 0 ? ((new Date().getDay() + 6) % 7) + 1 : 7);
         const top = Object.entries(W.games).filter(([, s]) => s >= 60).sort((a, b) => b[1] - a[1]).slice(0, 5);
         const todayK = dayKey(new Date());
         body.innerHTML = `
@@ -281,7 +289,7 @@ export const WIDGETS3 = {
             <div class="st-tile"><span>${icon('gamepad')} Spielzeit</span><b>${fmtH(W.play)}</b>${diff(W.play, P.play, fmtH)}</div>
             <div class="st-tile"><span>${icon('monitor')} Aktiv am PC</span><b>${fmtH(W.pc)}</b>${diff(W.pc, P.pc, fmtH)}</div>
             <div class="st-tile"><span>${icon('todo')} To-dos erledigt</span><b>${W.todos}</b>${diff(W.todos, P.todos)}</div>
-            <div class="st-tile"><span>${icon('flame')} Gewohnheiten</span><b>${habitMax ? Math.round((W.habits / habitMax) * 100) : 0} %</b><small>${W.habits} von ${habitMax} geschafft</small></div>
+            <div class="st-tile"><span>${icon('flame')} Gewohnheiten</span><b>${habitMax ? Math.round((W.habits / habitMax) * 100) : 0} %</b><small>${W.habits} von ${habitMax} geschafft${off === 0 ? ' bis heute' : ''}</small></div>
           </div>
           <div class="st-chart" role="img" aria-label="Aktive PC-Zeit und Spielzeit pro Tag">
             ${days.map((x) => `<div class="st-day ${x.k === todayK ? 'today' : ''}" title="${x.d.toLocaleDateString('de-DE', { weekday: 'long' })}: aktiv ${fmtH(x.pc)}, gespielt ${fmtH(x.play)}, ${x.todos} To-dos">
@@ -308,7 +316,7 @@ export const WIDGETS3 = {
       head.querySelector('.title').textContent = 'Spotify';
       head.querySelector('.actions').innerHTML = `<div class="seg"><button data-v="pl" class="on">Playlists</button><button data-v="res">Suche</button></div><button class="icon-btn" data-s title="Einstellungen">${icon('settings')}</button>`;
       head.querySelector('[data-s]').onclick = () => openSettings('discord');
-      let view = 'pl', q = '', res = null, lists = null, err = '', t;
+      let view = 'pl', q = '', res = null, lists = null, err = '', t, opening = false, seq = 0;
       const setView = (v) => { view = v; head.querySelectorAll('[data-v]').forEach((x) => x.classList.toggle('on', x.dataset.v === v)); drawList(); };
       head.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
       body.innerHTML = `<form class="sp-search"><span>${icon('search')}</span><input placeholder="Song, Künstler oder Playlist suchen …" autocomplete="off" spellcheck="false"><button class="btn small" type="submit">Suchen</button></form><div class="sp-list"></div>`;
@@ -321,7 +329,11 @@ export const WIDGETS3 = {
         const con = SP.connected();
         if (view === 'res') {
           if (!q) { listEl.innerHTML = '<div class="empty">Tippe oben etwas ein und drücke Enter.</div>'; }
-          else if (!con) { listEl.innerHTML = `<div class="empty">Die Suche wurde in der Spotify-App geöffnet.<span>Tipp: Verbinde Spotify in den Einstellungen, dann erscheinen die Treffer direkt hier.</span></div>`; }
+          else if (!con) {
+            listEl.innerHTML = opening ? '<div class="empty">Spotify wird geöffnet …</div>'
+              : err ? `<div class="empty" style="color:var(--warn)">${esc(err)}</div>`
+              : `<div class="empty">Die Suche wurde in der Spotify-App geöffnet.<span>Tipp: Verbinde Spotify in den Einstellungen, dann erscheinen die Treffer direkt hier.</span></div>`;
+          }
           else if (err) listEl.innerHTML = `<div class="empty" style="color:var(--warn)">${esc(err)}</div>`;
           else if (!res) listEl.innerHTML = '<div class="empty">Suche …</div>';
           else listEl.innerHTML = (res.tracks.length ? `<div class="section-label" style="margin:4px 0">Songs</div>${res.tracks.map(row).join('')}` : '')
@@ -336,16 +348,26 @@ export const WIDGETS3 = {
           const set = listEl.querySelector('[data-set]'); if (set) set.onclick = () => openSettings('discord');
         }
         listEl.querySelectorAll('[data-uri]').forEach((b) => (b.onclick = async () => {
-          const direct = await SP.play(b.dataset.uri).catch(() => false);
-          toast(direct ? 'Wird abgespielt' : 'In Spotify geöffnet');
+          try { toast((await SP.play(b.dataset.uri)) ? 'Wird abgespielt' : 'In Spotify geöffnet'); }
+          catch (e) { launchFailed('Spotify', e, 'Spotify ist nicht installiert'); }
         }));
       };
       const runSearch = async () => {
         q = inp.value.trim(); if (!q) return;
+        // Nur die neueste Suche zaehlt: eine langsamere aeltere Antwort darf die Liste nicht ueberschreiben
+        const my = ++seq;
+        res = null; err = '';
+        if (!SP.connected()) {
+          opening = true; setView('res');
+          try { await SP.openSearch(q); } catch (e) { if (my === seq) { err = /nicht erlaubt/i.test(String(e)) ? 'Spotify wurde nicht erlaubt. Die Suche konnte nicht geöffnet werden.' : 'Spotify ist nicht installiert. Die Suche konnte nicht geöffnet werden.'; launchFailed('Spotify', e, 'Spotify ist nicht installiert'); } }
+          if (my === seq) { opening = false; drawList(); }
+          return;
+        }
         setView('res');
-        if (!SP.connected()) { SP.openSearch(q); return; }
-        res = null; err = ''; drawList();
-        try { res = await SP.search(q); } catch (e) { err = 'Suche fehlgeschlagen: ' + e.message; }
+        let r = null, e2 = '';
+        try { r = await SP.search(q); } catch (e) { e2 = 'Suche fehlgeschlagen: ' + e.message; }
+        if (my !== seq) return;
+        res = r; err = e2;
         drawList();
       };
       body.querySelector('form').onsubmit = (e) => { e.preventDefault(); runSearch(); };
@@ -367,8 +389,11 @@ export const WIDGETS3 = {
 function lightbox(list, i) {
   const el = document.createElement('div');
   el.className = 'lightbox';
+  const back = document.activeElement;
   const show = () => {
     const m = list[i];
+    // Tastaturfokus bleibt in der Bildansicht: auf dem gleichen Knopf (Vor/Zurueck) oder auf Schliessen
+    const was = ['prev', 'next'].find((k) => el.contains(document.activeElement) && k in document.activeElement.dataset);
     el.innerHTML = `<div class="lb-top"><b>${esc(m.name)}</b><small>${new Date(m.modified).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} · ${(m.size / 1e6).toFixed(1)} MB</small>
         <button class="btn small" data-open>${icon('external')} Öffnen</button><button class="btn small" data-dir>${icon('folder')} Im Ordner zeigen</button><button class="icon-btn" data-x>${icon('x')}</button></div>
       <button class="lb-nav l" data-prev ${i ? '' : 'disabled'}>${icon('chevL')}</button>
@@ -377,17 +402,25 @@ function lightbox(list, i) {
     el.querySelector('[data-x]').onclick = close;
     el.querySelector('[data-prev]').onclick = () => { if (i > 0) { i--; show(); } };
     el.querySelector('[data-next]').onclick = () => { if (i < list.length - 1) { i++; show(); } };
-    el.querySelector('[data-open]').onclick = () => invoke('launch', { target: m.path, args: '' });
-    el.querySelector('[data-dir]').onclick = () => (isApp ? invoke('reveal_file', { path: m.path }) : toast('Nur im Programm verfügbar'));
+    el.querySelector('[data-open]').onclick = () => invoke('launch', { target: m.path, args: '' }).catch((e) => launchFailed(m.name, e));
+    el.querySelector('[data-dir]').onclick = () => (isApp ? invoke('reveal_file', { path: m.path }).catch((e) => toast(String(e?.message || e), true)) : toast('Nur im Programm verfügbar'));
+    const nb = was && el.querySelector(`[data-${was}]`);
+    (nb && !nb.disabled ? nb : el.querySelector('[data-x]')).focus({ preventScroll: true });
   };
   const key = (e) => {
+    // Liegt etwas darueber (Wecker, Timer-Ende …), gehoeren die Tasten diesem: nicht hier blaettern oder schliessen
+    if ([...document.querySelectorAll('.lightbox, .alarm-pop')].pop() !== el) return;
     if (e.key === 'Escape') close();
     if (e.key === 'ArrowLeft' && i > 0) { i--; show(); }
     if (e.key === 'ArrowRight' && i < list.length - 1) { i++; show(); }
   };
-  function close() { el.remove(); window.removeEventListener('keydown', key, true); }
+  function close() {
+    el.remove(); window.removeEventListener('keydown', key, true); syncInert();
+    if (back?.isConnected && back !== document.body) back.focus({ preventScroll: true });
+  }
   el.addEventListener('mousedown', (e) => { if (e.target === el) close(); });
   window.addEventListener('keydown', key, true);
   document.body.appendChild(el);
+  syncInert(); // App dahinter sperren: Enter und Tab wirken nur in der Bildansicht
   show();
 }

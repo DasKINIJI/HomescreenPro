@@ -1,4 +1,5 @@
 // Speichert Einstellungen, Notizen und Termine dauerhaft auf dem PC.
+import { toast } from './ui.js';
 export const WIDGETS = {
   weather:  { name: 'Wetter',            icon: 'cloud' },
   clock:    { name: 'Uhr & Datum',       icon: 'clock' },
@@ -38,6 +39,7 @@ const DEFAULTS = {
   name: '',
   brand: 'Homescreen',
   accent: '#7c6cff',
+  accentFromCover: false,
   background: 'black',
   glass: false,
   scale: 1,
@@ -162,6 +164,9 @@ if ((settings.schema || 1) < 2) {
 if (!['classic', 'command', 'hub', 'planner', 'lounge'].includes(settings.shell)) settings.shell = 'classic';
 if (!['home', 'pro'].includes(settings.design)) settings.design = 'home';
 if (!/^(\d\d-\d\d)?$/.test(settings.pro.birthday || '')) settings.pro.birthday = '';
+// Design-Werte mit festem Bereich (auch aus Design-Codes): kaputte Werte auf Standard zuruecksetzen
+const DESIGN_OK = { accent: (v) => /^#[0-9a-f]{6}$/i.test(v), scale: (v) => Number.isFinite(v) && v >= 0.85 && v <= 1.25, effectAmount: (v) => Number.isFinite(v) && v >= 10 && v <= 150 };
+for (const [k, ok] of Object.entries(DESIGN_OK)) if (!ok(settings[k])) settings[k] = DEFAULTS[k];
 settings.schema = SCHEMA;
 
 // ---------- Seiten / Profile (Gaming, Arbeit, Chill) ----------
@@ -197,7 +202,10 @@ export function activeProfile() { return settings.profiles.find((p) => p.id === 
 const listeners = new Set();
 export function onSettings(fn) { listeners.add(fn); }
 export function saveSettings(changedKey) {
-  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { console.error('Einstellungen konnten nicht gespeichert werden', e); }
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) {
+    console.error('Einstellungen konnten nicht gespeichert werden', e);
+    toast('Speicher voll: Änderung konnte nicht gespeichert werden. Eigene Logos oder Bilder entfernen.', true);
+  }
   listeners.forEach((fn) => { try { fn(changedKey); } catch (e) { console.error(e); } });
 }
 export function resetSettings() {
@@ -228,10 +236,11 @@ export function exportAll(withSecrets = !!settings.backup?.withKeys) {
     s.icsUrls = [];
     s.secretsRemoved = true;
   }
-  return JSON.stringify({ settings: s, notes, events, todos, playtime, alarms, habits, usage, version: 3 }, null, 2);
+  return JSON.stringify({ settings: s, notes, events, todos, playtime, alarms, habits, usage, todoLog, version: 3 }, null, 2);
 }
 export function importAll(text) {
   const data = JSON.parse(text);
+  if (!data || typeof data !== 'object' || !data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings)) throw new Error('Das ist keine Homescreen-Sicherung');
   if (data.settings?.secretsRemoved) {
     // Sicherung ohne Schluessel: die aktuell eingetragenen Schluessel behalten
     for (const [a, b] of SECRETS) if (data.settings[a] && settings[a]?.[b] && !data.settings[a][b]) data.settings[a][b] = settings[a][b];
@@ -246,6 +255,7 @@ export function importAll(text) {
   if (data.alarms) localStorage.setItem(AKEY, JSON.stringify(data.alarms));
   if (data.habits) localStorage.setItem(HKEY, JSON.stringify(data.habits));
   if (data.usage) localStorage.setItem(UKEY, JSON.stringify(data.usage));
+  if (data.todoLog) localStorage.setItem(DKEY, JSON.stringify(data.todoLog));
   location.reload();
 }
 
@@ -284,7 +294,7 @@ export const usage = load(UKEY, {});
 export function saveUsage() { localStorage.setItem(UKEY, JSON.stringify(usage)); }
 
 // ---------- Design teilen (ohne persoenliche Daten) ----------
-const DESIGN_KEYS = ['accent', 'background', 'glass', 'scale', 'effect', 'effectAmount', 'snowCaps', 'rightbar', 'showSeconds', 'theme', 'shell', 'design'];
+const DESIGN_KEYS = ['accent', 'accentFromCover', 'background', 'glass', 'scale', 'effect', 'effectAmount', 'snowCaps', 'rightbar', 'showSeconds', 'theme', 'shell', 'design'];
 export function exportDesign() {
   const d = { v: 1, profiles: settings.profiles.map((p) => ({ name: p.name, icon: p.icon, from: p.from, layout: p.layout.map((w) => [w.id, w.size, w.on ? 1 : 0]) })) };
   for (const k of DESIGN_KEYS) d[k] = settings[k];
@@ -300,8 +310,14 @@ export function parseDesign(code) {
   if (d.v !== 1) throw new Error('Unbekannte Version');
   return d;
 }
-export function applyDesign(d) {
-  for (const k of DESIGN_KEYS) if (k in d && typeof d[k] === typeof DEFAULTS[k]) settings[k] = d[k];
+// allowed: erlaubte Werte je Schluessel (z. B. { theme: ['classic', …] }); unbekannte Werte werden uebersprungen
+export function applyDesign(d, allowed = {}) {
+  for (const k of DESIGN_KEYS) {
+    if (!(k in d) || typeof d[k] !== typeof DEFAULTS[k]) continue;
+    if (DESIGN_OK[k] && !DESIGN_OK[k](d[k])) continue;
+    if (allowed[k] && !allowed[k].includes(d[k])) continue;
+    settings[k] = d[k];
+  }
   if (Array.isArray(d.profiles) && d.profiles.length) {
     settings.profiles = d.profiles.slice(0, 8).map((p, i) => {
       const layout = (p.layout || []).filter((w) => WIDGETS[w[0]] && SIZES[w[1]]).map((w) => ({ id: w[0], size: w[1], on: !!w[2] }));
@@ -317,8 +333,9 @@ export function applyDesign(d) {
 // ---------- Erledigte To-dos pro Tag (fuer den Wochenrueckblick) ----------
 const DKEY = 'homescreen.tododone.v1';
 export const todoLog = load(DKEY, {});
-export function logTodo(done) {
-  const d = new Date();
+// at: Zeitpunkt des Erledigens (beim Abhaken rueckgaengig: der Tag, an dem es erledigt wurde)
+export function logTodo(done, at = Date.now()) {
+  const d = new Date(at || Date.now());
   const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   todoLog[k] = Math.max(0, (todoLog[k] || 0) + (done ? 1 : -1));
   localStorage.setItem(DKEY, JSON.stringify(todoLog));

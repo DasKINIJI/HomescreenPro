@@ -16,6 +16,8 @@ export function on(topic, fn) {
   return () => subs[topic].delete(fn);
 }
 export function emit(topic) { subs[topic]?.forEach((fn) => { try { fn(state); } catch (e) { console.error(e); } }); }
+// Discord-Tasten (send_keys) gehen ans Fenster vorne, oft Homescreen selbst: dessen Kuerzel kurz nicht ausloesen
+export const keysInjected = () => !!state.keysBusy || Date.now() - (state.keysAt || 0) < 500;
 
 const HISTORY = 90;
 
@@ -45,16 +47,22 @@ export async function mediaControl(action) {
   setTimeout(pollMedia, 900);
 }
 
+// Zaehler je Abfrage: nur die neueste Antwort wird uebernommen (aeltere, langsame Antworten verwerfen)
+let weatherSeq = 0, leagueSeq = 0, streamSeq = 0;
 export async function loadWeather() {
+  const seq = ++weatherSeq;
   const { lat, lon } = settings.weather;
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
     + '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m,is_day'
     + '&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max'
     + '&timezone=auto&forecast_days=6';
   try {
-    state.weather = await fetchJson(url);
+    const w = await fetchJson(url);
+    if (seq !== weatherSeq) return;
+    state.weather = w;
     state.weatherError = null;
   } catch (e) {
+    if (seq !== weatherSeq) return;
     state.weatherError = 'Wetter nicht erreichbar (Internet?)';
   }
   emit('weather');
@@ -67,6 +75,12 @@ export async function searchCity(name) {
 }
 
 const procNames = (g) => (g.process || '').split(',').map((x) => x.trim()).filter(Boolean);
+// Launcher und Chat-Programme (Steam, Discord, Spotify …) sind keine Spiele: keine Spielzeit, kein Game-Modus
+const LAUNCHER_NAME = /^(steam|epic games|discord|spotify|battle\.net|ea app|ubisoft connect)$/i;
+const LAUNCHER_PROC = /^(steam|steamwebhelper|epicgameslauncher|discord|spotify|battle\.net|eadesktop|upc|ubisoftconnect)\.exe$/i;
+export const isLauncher = (g) => !!g && (LAUNCHER_NAME.test(String(g.name || '').trim()) || (procNames(g).length > 0 && procNames(g).every((p) => LAUNCHER_PROC.test(p))));
+/** Spielzeit-Eintraege eines Tages ohne Launcher (auch alte, schon gezaehlte Werte) */
+export const playEntries = (day) => Object.entries(day || {}).filter(([id]) => !isLauncher(settings.games.find((g) => g.id === id)));
 let lastTrack = Date.now();
 
 async function pollDiscord() {
@@ -84,11 +98,10 @@ async function pollDiscord() {
     lastTrack = now;
     if (gap > 0 && gap < 120) {
       const k = dayKey(new Date());
-      let changed = false;
-      for (const g of games) {
-        if (state.running[g.id]) { (playtime[k] ||= {})[g.id] = (playtime[k][g.id] || 0) + gap; changed = true; }
-      }
-      if (changed) { savePlaytime(); emit('playtime'); }
+      // Laufen zwei Spiele gleichzeitig, wird die Zeit geteilt (sonst zaehlt sie doppelt)
+      const playing = games.filter((g) => state.running[g.id] && !isLauncher(g));
+      for (const g of playing) (playtime[k] ||= {})[g.id] = (playtime[k][g.id] || 0) + gap / playing.length;
+      if (playing.length) { savePlaytime(); emit('playtime'); }
     }
   } catch { /* ignorieren */ }
   if (settings.discordServer) {
@@ -118,6 +131,7 @@ function parseIcsDate(v, params = '') {
   return { date: new Date(+y, +mo - 1, +d, +h, +mi, +s), allDay: false };
 }
 
+const ICS_WD = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 export function parseIcs(text, source) {
   const lines = text.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
   const out = [];
@@ -134,60 +148,127 @@ export function parseIcs(text, source) {
       const value = line.slice(idx + 1);
       if (name === 'SUMMARY') ev.title = value.replace(/\\,/g, ',').replace(/\\n/g, ' ').replace(/\\;/g, ';');
       else if (name === 'DTSTART') ev.start = parseIcsDate(value, params.join(';'));
+      else if (name === 'DTEND') ev.end = parseIcsDate(value, params.join(';'));
+      else if (name === 'DURATION') ev.dur = value.trim();
       else if (name === 'RRULE') ev.rrule = Object.fromEntries(value.split(';').map((p) => p.split('=')));
+      else if (name === 'EXDATE') for (const v of value.split(',')) { const x = parseIcsDate(v.trim(), params.join(';')); if (x) (ev.ex ||= []).push(x.date); }
+      else if (name === 'RECURRENCE-ID') ev.rid = parseIcsDate(value, params.join(';'));
+      else if (name === 'UID') ev.uid = value;
+      else if (name === 'STATUS') ev.status = value.trim().toUpperCase();
     }
   }
+  // Einzeln geaenderte oder abgesagte Termine einer Serie (RECURRENCE-ID) ersetzen den Serientermin an diesem Tag
+  const moved = new Map();
+  for (const e of out) if (e.uid && e.rid) { if (!moved.has(e.uid)) moved.set(e.uid, []); moved.get(e.uid).push(e.rid.date); }
   // Wiederholungen im Zeitraum -60 bis +400 Tage aufloesen
   const from = new Date(); from.setDate(from.getDate() - 60);
   const to = new Date(); to.setDate(to.getDate() + 400);
   const res = [];
   for (const e of out) {
+    if (e.status === 'CANCELLED') continue;
     const base = e.start.date;
-    const push = (d) => res.push({ date: d, allDay: e.start.allDay, title: e.title || '(ohne Titel)', source });
+    // Mehrtaegige Termine (DTEND ist exklusiv, oder DURATION): an jedem Tag bis einschliesslich `last` zeigen
+    const dm = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(e.dur || '');
+    const durDays = e.start.allDay
+      ? (e.end ? Math.round((new Date(e.end.date.getFullYear(), e.end.date.getMonth(), e.end.date.getDate()) - base) / 864e5) : dm ? (+dm[1] || 0) * 7 + (+dm[2] || 0) : 1)
+      : 0;
+    const durMs = !e.start.allDay ? (e.end ? e.end.date - base : dm ? (((+dm[1] || 0) * 7 + (+dm[2] || 0)) * 86400 + (+dm[3] || 0) * 3600 + (+dm[4] || 0) * 60 + (+dm[5] || 0)) * 1000 : 0) : 0;
+    const lastDay = (d) => (e.start.allDay
+      ? dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() + Math.max(1, durDays) - 1))
+      : dayKey(new Date(d.getTime() + Math.max(0, durMs - 1))));
+    const push = (d) => res.push({ date: d, last: lastDay(d), allDay: e.start.allDay, title: e.title || '(ohne Titel)', source });
     if (!e.rrule) { if (base >= from && base <= to) push(base); continue; }
-    const freq = e.rrule.FREQ; const interval = +(e.rrule.INTERVAL || 1);
+    // Ausgenommene Tage (EXDATE) und einzeln geaenderte Termine (RECURRENCE-ID) nicht doppelt bzw. gar nicht zeigen
+    const key = (d) => (e.start.allDay ? dayKey(d) : `${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`);
+    const ex = new Set([...(e.ex || []), ...(moved.get(e.uid) || [])].map(key));
+    const freq = e.rrule.FREQ; const interval = Math.max(1, +(e.rrule.INTERVAL || 1) || 1);
     const until = e.rrule.UNTIL ? parseIcsDate(e.rrule.UNTIL)?.date : null;
     let count = e.rrule.COUNT ? +e.rrule.COUNT : Infinity;
-    const d = new Date(base);
-    for (let i = 0; i < 1000 && count > 0; i++) {
-      if (until && d > until) break;
-      if (d > to) break;
-      if (d >= from) push(new Date(d));
+    // BYDAY: "MO,WE" (woechentlich/taeglich) oder "2TU", "-1FR" (monatlich)
+    const byday = String(e.rrule.BYDAY || '').split(',').map((x) => x.trim().match(/^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/)).filter(Boolean)
+      .map((m) => ({ n: m[1] ? +m[1] : 0, wd: ICS_WD.indexOf(m[2]) }));
+    // Ein Vorkommen: false = Serie zu Ende (UNTIL, COUNT oder Zeitraum)
+    const take = (d) => {
+      if ((until && d > until) || d > to) return false;
+      if (d < base) return true;
+      if (count <= 0) return false;
       count--;
-      if (freq === 'DAILY') d.setDate(d.getDate() + interval);
-      else if (freq === 'WEEKLY') d.setDate(d.getDate() + 7 * interval);
-      else if (freq === 'MONTHLY') d.setMonth(d.getMonth() + interval);
-      else if (freq === 'YEARLY') d.setFullYear(d.getFullYear() + interval);
-      else break;
+      if (d >= from && !ex.has(key(d))) push(new Date(d));
+      return true;
+    };
+    const at = (y, mo, day) => new Date(y, mo, day, base.getHours(), base.getMinutes(), base.getSeconds());
+    if (freq === 'WEEKLY' && byday.length) {
+      const days = [...new Set(byday.map((b) => (b.wd + 6) % 7))].sort((a, b) => a - b); // Montag = 0
+      const mon = (base.getDay() + 6) % 7;
+      week: for (let w = 0; w < 1000; w++) {
+        for (const off of days) if (!take(at(base.getFullYear(), base.getMonth(), base.getDate() - mon + w * 7 * interval + off))) break week;
+      }
+    } else if (freq === 'MONTHLY' && byday.length) {
+      month: for (let m = 0; m < 600; m++) {
+        const y = base.getFullYear(), mo = base.getMonth() + m * interval;
+        const last = new Date(y, mo + 1, 0).getDate();
+        const hits = new Set();
+        for (const b of byday) {
+          const all = [];
+          for (let day = 1; day <= last; day++) if (new Date(y, mo, day).getDay() === b.wd) all.push(day);
+          if (!b.n) all.forEach((day) => hits.add(day));
+          else { const day = b.n > 0 ? all[b.n - 1] : all[all.length + b.n]; if (day) hits.add(day); }
+        }
+        for (const day of [...hits].sort((a, b) => a - b)) if (!take(at(y, mo, day))) break month;
+      }
+    } else {
+      // Jedes Vorkommen vom Starttermin aus berechnen. Gibt es den Tag im Monat nicht (31. im November,
+      // 29. Februar), faellt das Vorkommen aus (RFC 5545) statt in den Folgemonat zu rutschen.
+      const y = base.getFullYear(), mo = base.getMonth(), day = base.getDate();
+      for (let i = 0; i < 3000; i++) {
+        let d;
+        if (freq === 'DAILY') d = at(y, mo, day + i * interval);
+        else if (freq === 'WEEKLY') d = at(y, mo, day + i * 7 * interval);
+        else if (freq === 'MONTHLY') { d = at(y, mo + i * interval, day); if (d.getDate() !== day) { if (d > to) break; continue; } }
+        else if (freq === 'YEARLY') { d = at(y + i * interval, mo, day); if (d.getMonth() !== mo) { if (d > to) break; continue; } }
+        else break;
+        const skipDay = freq === 'DAILY' && byday.length && !byday.some((b) => b.wd === d.getDay());
+        if (!skipDay && !take(d)) break;
+      }
     }
   }
   return res;
 }
 
 export async function loadIcs() {
-  const all = [];
+  const all = [], bad = [];
   state.icsError = null;
   for (const url of settings.icsUrls.filter(Boolean)) {
     try {
       const fixed = url.trim().replace(/^webcal:\/\//i, 'https://');
-      all.push(...parseIcs(await fetchText(fixed), 'Online'));
+      const text = await fetchText(fixed);
+      // Eine normale Webseite (z. B. die Kalender-Ansicht statt der iCal-Adresse) ist kein Kalender
+      if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('keine iCal-Datei');
+      all.push(...parseIcs(text, 'Online'));
     } catch (e) {
+      bad.push(url);
       state.icsError = 'Ein Online-Kalender konnte nicht geladen werden';
     }
   }
   state.icsEvents = all;
   emit('events');
+  return bad; // Adressen, die nicht geladen werden konnten
 }
 
 /** Alle Termine (eigene + online) fuer einen Tag, sortiert. */
 export function eventsOn(day) {
   const key = dayKey(day);
-  const own = localEvents.filter((e) => e.date === key || (e.yearly && e.date.slice(5) === key.slice(5)))
+  // Jaehrlich am 29.02.: in Jahren ohne Schalttag am 28.02. zeigen
+  const leap = new Date(day.getFullYear(), 1, 29).getDate() === 29;
+  const md = key.slice(5);
+  const sameDay = (d) => d === md || (!leap && md === '02-28' && d === '02-29');
+  const own = localEvents.filter((e) => e.date === key || (e.yearly && sameDay(e.date.slice(5))))
     .map((e) => ({ ...e, own: true }));
-  const ics = state.icsEvents.filter((e) => dayKey(e.date) === key).map((e) => ({
-    title: e.title, time: e.allDay ? '' : `${pad(e.date.getHours())}:${pad(e.date.getMinutes())}`, source: e.source,
+  // Mehrtaegige Termine an jedem ihrer Tage; an Folgetagen ohne Uhrzeit (laeuft schon)
+  const ics = state.icsEvents.filter((e) => { const k = dayKey(e.date); return k === key || (k < key && e.last >= key); }).map((e) => ({
+    title: e.title, time: e.allDay || dayKey(e.date) !== key ? '' : `${pad(e.date.getHours())}:${pad(e.date.getMinutes())}`, source: e.source,
   }));
-  const bd = (settings.birthdays || []).filter((b) => b.date === key.slice(5)).map((b) => ({ title: `🎂 ${b.name}${b.year ? ` (${day.getFullYear() - b.year})` : ''}`, time: '', birthday: true }));
+  const bd = (settings.birthdays || []).filter((b) => sameDay(b.date)).map((b) => ({ title: `🎂 ${b.name}${b.year ? ` (${day.getFullYear() - b.year})` : ''}`, time: '', birthday: true }));
   return [...bd, ...own, ...ics].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 }
 
@@ -259,7 +340,7 @@ async function champions(ver) {
   } catch { champMap = {}; }
   return champMap;
 }
-async function loadFromClient() {
+async function loadFromClient(stale) {
   try {
     const summ = await lcu('/lol-summoner/v1/current-summoner');
     const [ranked, hist, versions] = await Promise.all([
@@ -279,9 +360,11 @@ async function loadFromClient() {
       ver: versions[0], entries, matches, source: 'client', at: Date.now(),
     };
     localStorage.setItem(LCACHE, JSON.stringify(data));
+    if (stale()) return;
     if (data.tag && !settings.riot.riotId) { settings.riot.riotId = `${data.name}#${data.tag}`; }
     state.league = data; state.leagueError = null; state.leagueNote = null;
   } catch (e) {
+    if (stale()) return;
     const cached = JSON.parse(localStorage.getItem(LCACHE) || 'null');
     if (cached) {
       state.league = cached;
@@ -295,8 +378,11 @@ async function loadFromClient() {
 }
 
 export async function loadLeague() {
+  const seq = ++leagueSeq;
+  const stale = () => seq !== leagueSeq;
   const r = settings.riot;
-  if (!r.apiKey) { await loadFromClient(); emit('league'); return; }
+  state.leagueLoading = false; // eine aeltere, noch laufende Abfrage zaehlt nicht mehr
+  if (!r.apiKey) { await loadFromClient(stale); if (!stale()) emit('league'); return; }
   state.leagueNote = null;
   if (!r.riotId) { state.leagueError = 'Riot-ID fehlt (Einstellungen → League of Legends).'; emit('league'); return; }
   const [name, tag] = r.riotId.split('#').map((x) => x.trim());
@@ -319,9 +405,11 @@ export async function loadLeague() {
         if (p) matches.push({ champ: p.championName, k: p.kills, d: p.deaths, a: p.assists, win: p.win, queue: m.info.queueId, end: m.info.gameEndTimestamp || m.info.gameCreation, dur: m.info.gameDuration });
       } catch { /* einzelnes Spiel ueberspringen */ }
     }
+    if (stale()) return;
     state.league = { name: acc.gameName, tag: acc.tagLine, level: summ.summonerLevel, icon: summ.profileIconId, ver: versions[0], entries, matches, source: 'api' };
     state.leagueError = null;
   } catch (e) {
+    if (stale()) return;
     const msg = String(e);
     state.leagueError = /HTTP 40[13]/.test(msg) ? 'API-Schlüssel ungültig oder abgelaufen. Neuen Schlüssel in den Einstellungen eintragen.'
       : /HTTP 404/.test(msg) ? 'Riot-ID nicht gefunden. Schreibweise und Region prüfen.'
@@ -334,11 +422,12 @@ export async function loadLeague() {
 // ---------- Twitch / YouTube live ----------
 export async function loadStreams() {
   if (state.gaming) return;
+  const seq = ++streamSeq;
   const out = [];
   for (const raw of settings.streamers) {
     const s = raw.trim(); if (!s) continue;
     const yt = /youtube|^@/i.test(s);
-    const name = s.replace(/^https?:\/\/(www\.)?(twitch\.tv|youtube\.com)\//i, '').replace(/\/.*$/, '');
+    const name = s.replace(/^(https?:\/\/)?(www\.|m\.)?(twitch\.tv|youtube\.com)\//i, '').replace(/\/.*$/, '');
     const item = { name, platform: yt ? 'YouTube' : 'Twitch', live: false, title: '', game: '', url: '' };
     try {
       if (yt) {
@@ -358,6 +447,7 @@ export async function loadStreams() {
         }
       }
     } catch { item.error = true; }
+    if (seq !== streamSeq) return; // Liste inzwischen geaendert (Streamer geloescht …): neuere Abfrage laeuft
     out.push(item);
   }
   state.streams = out;
@@ -370,14 +460,17 @@ export function startPolling() {
   pollStats(); pollMedia(); loadWeather(); pollDiscord(); loadIcs();
   pollNet(); pollPing(); pollTemps(); pollAudio(); loadLeague(); loadStreams();
   // Laeuft das Fenster versteckt/minimiert, werden Anzeige-Abfragen pausiert (weniger Last).
-  // Spiele-Erkennung (pollDiscord), Wetter und Kalender laufen weiter.
-  const vis = (fn, slow = 1) => { let n = 0; return () => { if (settings.perf?.pauseHidden && document.hidden) return; if (settings.perf?.lowPower && ++n % (slow + 1)) return; fn(); }; };
+  // Spiele-Erkennung (pollDiscord), Wetter, Kalender und LoL laufen weiter.
+  // Beim Einblenden wird sofort nachgeholt, was versteckt ausgelassen wurde.
+  const due = new Set();
+  const vis = (fn, slow = 1) => { let n = 0; return () => { if (settings.perf?.pauseHidden && document.hidden) { due.add(fn); return; } if (settings.perf?.lowPower && ++n % (slow + 1)) return; fn(); }; };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { due.forEach((fn) => fn()); due.clear(); } });
   timers.push(setInterval(vis(pollNet), 2000));
   timers.push(setInterval(vis(pollPing), 5000));
   timers.push(setInterval(vis(pollTemps), 10000));
   timers.push(setInterval(vis(pollAudio), 5000));
   timers.push(setInterval(loadLeague, 2 * 60 * 1000));
-  timers.push(setInterval(loadStreams, 3 * 60 * 1000));
+  timers.push(setInterval(vis(loadStreams, 0), 3 * 60 * 1000));
   timers.push(setInterval(vis(pollStats), 2000));
   timers.push(setInterval(vis(pollMedia), 2000));
   timers.push(setInterval(pollDiscord, 15000));

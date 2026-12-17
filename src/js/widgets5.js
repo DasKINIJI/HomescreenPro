@@ -3,14 +3,14 @@ import { icon } from './icons.js';
 import { invoke } from './api.js';
 import { settings, saveSettings } from './store.js';
 import { on, dayKey } from './data.js';
-import { toast, openSettings } from './ui.js';
+import { toast, openSettings, launchFailed } from './ui.js';
 import { esc } from './widgets.js';
 import {
   matchStore, matchSummary, TIER_DE, pc, loadDrives, scanFolders, checkDrivers, DRIVER_PAGES, vendorOf, driverAgeDays,
   upcomingBirthdays, addBirthday, parseDay, openStudy, subjectOf, addStudyTask, KINDS, parseDue,
 } from './data14.js';
 
-const open = (url) => invoke('launch', { target: url, args: '' });
+const open = (url, name = 'Die Seite') => invoke('launch', { target: url, args: '' }).catch((e) => launchFailed(name, e));
 const ago = (t) => {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 60) return `vor ${Math.max(1, m)} Min`;

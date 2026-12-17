@@ -5,10 +5,10 @@
 import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, todos, saveTodos, logTodo, playtime, uid } from './store.js';
-import { state, on, eventsOn, dayKey, pad } from './data.js';
+import { state, on, eventsOn, dayKey, pad, isLauncher } from './data.js';
 import { weatherInfo, esc } from './widgets.js';
 import { tileArt } from './gameicons.js';
-import { toast, openSettings } from './ui.js';
+import { toast, openSettings, launchFailed, syncInert } from './ui.js';
 import * as D14 from './data14.js';
 import { remindersOn } from './features.js';
 import { startLounge, stopLounge } from './lounge.js';
@@ -23,13 +23,22 @@ export const SHELLS = {
 // Im Hauptdesign HomescreenPro gilt immer der Lounge-Aufbau.
 export const currentShell = () => (settings.design === 'pro' ? 'lounge' : SHELLS[settings.shell] ? settings.shell : 'classic');
 
+// Kein Doppelstart: Enter gehalten, Doppelklick oder Klicks, waehrend die Windows-Rueckfrage offen ist.
+// 0 = Start laeuft noch, sonst Zeitpunkt des letzten Starts (3 s Sperre).
+const launching = new Map();
 export async function launchGame(g) {
+  if (!g) return;
+  const key = g.target + '|' + (g.args || ''), t = launching.get(key);
+  if (t === 0 || (t && Date.now() - t < 3000)) return;
+  launching.set(key, 0);
   try {
     await invoke('launch', { target: g.target, args: g.args || '' });
+    launching.set(key, Date.now());
     toast(`${g.name} wird gestartet …`);
     if (isApp) setTimeout(() => invoke('hide_window'), 800);
-  } catch {
-    toast(`${g.name} konnte nicht gestartet werden. Pfad in den Einstellungen prüfen.`, true);
+  } catch (e) {
+    launching.delete(key);
+    launchFailed(g.name, e, `${g.name} konnte nicht gestartet werden. Pfad in den Einstellungen prüfen.`);
   }
 }
 
@@ -79,6 +88,7 @@ export function applyShell() {
     every(1000, () => renderPlanTime(el));
     every(30000, draw);
   }
+  syncInert(); // neues Dock/Statusleiste sperren, wenn das Layout in offenen Einstellungen oder im Assistenten wechselt
 }
 
 // ---------------------------------------------------------------- A: Spiele-Dock
@@ -94,6 +104,7 @@ function renderDock(el) {
 // ---------------------------------------------------------------- B: Gaming-Hub
 function weekSeconds(id) {
   let s = 0;
+  if (isLauncher(settings.games.find((g) => g.id === id))) return 0; // Launcher sammeln keine Spielzeit
   for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); s += playtime[dayKey(d)]?.[id] || 0; }
   return s;
 }

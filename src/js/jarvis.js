@@ -5,9 +5,9 @@
 import { icon } from './icons.js';
 import { invoke, isApp, listen } from './api.js';
 import { settings, saveSettings, onSettings, notes, saveNotes, todos, saveTodos, alarms, saveAlarms, uid, WIDGETS } from './store.js';
-import { state, mediaControl, pollAudio, emit } from './data.js';
+import { state, mediaControl, pollAudio, emit, keysInjected } from './data.js';
 import { weatherInfo } from './widgets.js';
-import { voiceTimer, stopVoiceTimer } from './widgets2.js';
+import { voiceTimer, voicePomodoro, stopVoiceTimer } from './widgets2.js';
 import { setFocus } from './focus.js';
 import * as SP from './spotify.js';
 import { toast } from './ui.js';
@@ -141,7 +141,7 @@ function renderPill() {
   if (!b) return;
   const on = J().enabled;
   b.className = 'jv-pill' + (on ? ' on' : '') + (on && wakeErr ? ' err' : '') + (busy ? ' busy' : '');
-  b.innerHTML = `<span class="dot"></span>${esc(J().wake || 'Jarvis')}`;
+  b.innerHTML = `<span class="dot"></span><span class="jv-nm">${esc(J().wake || 'Jarvis')}</span>`;
   b.title = !on ? 'Sprachassistent ist aus. Klicken zum Einschalten.'
     : wakeErr ? 'Problem mit dem Mikrofon. Klicken für die Einstellungen.'
       : `Mikrofon aktiv: Sag „${J().wake}“. Klicken zum Ausschalten, Rechtsklick für einen Befehl ohne Aktivierungswort.`;
@@ -173,6 +173,12 @@ export async function restartWake() {
   renderPill();
 }
 const resumeWake = () => { if (isApp && J().enabled) micPause(false); };
+/** Einmal zuhoeren (Mikrofon-Knopf): die installierte lokale Erkennung wie bei Jarvis; das Aktivierungswort pausiert so lange */
+export async function listenOnce() {
+  micPause(true);
+  try { return String((useAI() ? await invoke('speech_listen', { timeoutMs: 8000, hotwords: hotwords() }) : await invoke('voice_listen')) || ''); }
+  finally { if (!busy) resumeWake(); }
+}
 
 /** Woerter, die die Erkennung bevorzugt erkennen soll (Aktivierungswort, Spiele, Programme) */
 function hotwords() {
@@ -184,6 +190,8 @@ let cancelled = false;
 function cancel() {
   cancelled = true;
   stopAudio();
+  // Wartendes Zuhoeren sofort beenden, sonst bleibt das Mikrofon bis zum Zeitlimit belegt
+  if (isApp) invoke('speech_listen_cancel').catch(() => {});
   overlay(null);
 }
 
@@ -193,9 +201,9 @@ export async function converse({ greet = true, command = '' } = {}) {
   if (!isApp) { toast('Der Sprachassistent geht nur im Programm'); return; }
   busy = true; cancelled = false; renderPill();
   micPause(true);
+  let text = (command || '').trim();
   try {
     chime(true);
-    let text = (command || '').trim();
     if (!text) {
       overlay('speak', '', '');
       if (greet) await speak(sir(pick(['Ja, {t}?', 'Zu Diensten, {t}.', 'Ich höre, {t}.', 'Was darf es sein, {t}?'])));
@@ -208,6 +216,7 @@ export async function converse({ greet = true, command = '' } = {}) {
       } catch (e) { return listenError(e); }
     }
     text = String(text || '').trim().replace(/[.!?…]+$/, '');
+    micPause(true); // Ab hier spricht nur Jarvis: nicht mithoeren (resumeWake schaltet am Ende wieder ein)
     if (cancelled) return;
     if (!text) { const m = sir('Ich habe leider nichts verstanden, {t}.'); overlay('speak', '', m); await speak(m); return; }
     overlay('think', text);
@@ -218,22 +227,36 @@ export async function converse({ greet = true, command = '' } = {}) {
     if (answer == null) answer = (await local(text)) ?? 'Das kann ich leider nicht.';
     if (cancelled) return;
     if (answer && typeof answer === 'object' && answer.confirm) {
+      // Mikrofon waehrend der Rueckfrage pausieren: sonst haelt die Erkennung Jarvis' eigene Frage fuer die Antwort
+      micPause(true);
       overlay('speak', text, answer.confirm);
       await speak(answer.confirm);
       if (cancelled) return;
       overlay('listen');
       let yes = '';
       try { yes = String(useAI() ? await invoke('speech_listen', { timeoutMs: 6000 }) : await invoke('voice_listen')).toLowerCase(); } catch { /* nein */ }
-      answer = /^\s*(ja|jawohl|jep|yes|mach|mach das|mach es|bestätigt|bestätige|ok|okay|sicher|klar|genau|bitte)\b/.test(yes) ? await answer.run() : 'Abgebrochen.';
+      micPause(true); // die Antwort gleich nicht mithoeren
+      // „Bitte nicht“, „Ok, lieber nicht“, „Sicher nicht“: ein Nein-Wort irgendwo im Satz bricht ab (nicht umkehrbar)
+      const no = yes.split(/[^\p{L}]+/u).some((w) => /^(nicht|nein|nee|nö|no|nope|not|kein|keine|nie|niemals|stopp|stop|abbrechen|abbruch|warte)$/.test(w));
+      answer = !no && /^\s*(ja|jawohl|jep|yes|mach|mach das|mach es|bestätigt|bestätige|ok|okay|sicher|klar|genau|bitte)\b/.test(yes) ? await answer.run() : 'Abgebrochen.';
       if (cancelled) return;
     }
     overlay('speak', text, answer);
     await speak(answer);
-    if (!cancelled) setTimeout(() => { if (!busy) overlay(null); }, 1800);
+  } catch (e) {
+    // Unerwarteter Fehler (z. B. abgelehnter Start): sagen statt haengen bleiben
+    console.warn('jarvis', e);
+    if (!cancelled) {
+      const m = sir('Das hat leider nicht geklappt, {t}.');
+      overlay('speak', text, m);
+      await speak(m).catch(() => {});
+    }
   } finally {
     busy = false; renderPill();
     chime(false);
     resumeWake();
+    // Jede Antwort (auch "nichts verstanden" und Mikrofon-Fehler) blendet sich wieder aus
+    if (!cancelled) setTimeout(() => { if (!busy) overlay(null); }, 1800);
   }
 }
 
@@ -244,8 +267,8 @@ function listenError(e) {
       : err.includes('LANG') ? 'Für deine Windows-Sprache ist keine Spracherkennung installiert.' : 'Die Spracherkennung ist fehlgeschlagen.';
   overlay('speak', '', msg);
   toast(msg, true);
-  if (err.includes('PRIVACY')) invoke('launch', { target: 'ms-settings:privacy-speech', args: '' });
-  if (err.includes('MIC')) invoke('launch', { target: 'ms-settings:privacy-microphone', args: '' });
+  if (err.includes('PRIVACY')) invoke('launch', { target: 'ms-settings:privacy-speech', args: '' }).catch(() => {});
+  if (err.includes('MIC')) invoke('launch', { target: 'ms-settings:privacy-microphone', args: '' }).catch(() => {});
   return speak(msg);
 }
 
@@ -278,8 +301,9 @@ async function setVol(fn) {
   const a = await invoke('audio_state').catch(() => null);
   if (!a) return null;
   const v = Math.max(0, Math.min(1, fn(a.volume)));
-  await invoke('set_volume', { level: v });
-  if (a.muted) await invoke('set_mute', { muted: false }).catch(() => {});
+  // set_volume meldet false, wenn Windows die Lautstaerke nicht uebernommen hat
+  if ((await invoke('set_volume', { level: v }).catch(() => false)) === false) return null;
+  if (a.muted) await invoke('set_mute', { mute: false }).catch(() => {});
   pollAudio();
   return Math.round(v * 100);
 }
@@ -421,12 +445,14 @@ async function local(raw) {
   const ok = () => sir(pick(['Sehr wohl, {t}.', 'Erledigt, {t}.', 'Wird gemacht.', 'Selbstverständlich.']));
   let m;
 
-  if (/^(danke|nichts|vergiss es|abbrechen|stopp?|schon gut|passt)\b/.test(t)) return sir(pick(['Gern geschehen, {t}.', 'Jederzeit.', 'Ich bin da, wenn Sie mich brauchen.']));
+  // „Stopp“ allein ist ein Abbrechen, „Stopp die Musik“ / „Stopp den Timer“ ein Befehl (weiter unten)
+  if (/^(danke|nichts|vergiss es|schon gut|passt)\b|^(abbrechen|stopp?)(?:\s+(?:bitte|danke|jetzt|sofort|jarvis))?$/.test(t)) return sir(pick(['Gern geschehen, {t}.', 'Jederzeit.', 'Ich bin da, wenn Sie mich brauchen.']));
   if (/kerze(n)? (aus ?pusten|auspusten|ausblasen)|puste? die kerze/.test(t)) {
     window.dispatchEvent(new Event('pro-candles'));
     return sir(pick(['Puh! Alle Kerzen aus. Wünsch dir was, {t}.', 'Erledigt. Alles Gute zum Geburtstag, {t}!']));
   }
-  if (/(hör auf zuzuhören|geh schlafen|sprachassistent aus|mikrofon aus|ruhemodus)/.test(t)) {
+  // „Discord Mikrofon aus“ meint Discord stummschalten (weiter unten), nicht Jarvis abschalten
+  if (/(hör auf zuzuhören|geh schlafen|sprachassistent aus|mikrofon aus|ruhemodus)/.test(t) && !/discord/.test(t)) {
     J().enabled = false; saveSettings('jarvis'); restartWake();
     return sir('Ich ziehe mich zurück, {t}. Zum Aufwecken bitte oben auf meinen Namen klicken.');
   }
@@ -449,7 +475,7 @@ async function local(raw) {
     const r = parseReminder(m[1]);
     if (r) { const x = FX.addReminder(r); return `Mache ich. ${FX.reminderText(x).replace(/^./, (c) => c.toUpperCase())}.`; }
   }
-  if (/(welche erinnerungen|meine erinnerungen|was steht heute an|was hab ich heute vor|was habe ich heute vor)/.test(t)) return todayText(true);
+  if (/(welche erinnerungen|meine erinnerungen|was steht heute an|was steht als nächstes an|was hab ich heute vor|was habe ich heute vor)/.test(t)) return todayText(true);
   if (/(lösch|entfern)\w*\s+(alle\s+)?erinnerungen/.test(t)) return confirmAction('Soll ich alle Erinnerungen löschen?', () => { settings.reminders = []; saveSettings('reminders'); return 'Alle Erinnerungen gelöscht.'; });
   if (/(briefing|tagesüberblick|guten morgen|was gibt's neues|was gibt es neues)/.test(t)) return briefingText();
 
@@ -502,7 +528,9 @@ async function local(raw) {
   }
 
   // Discord (Tastenkuerzel muessen einmal in Discord eingetragen werden)
-  if (/(discord|mikro|mikrofon).*(stumm|mute|aus\b|an\b|ein\b)|(stumm|mute).*(discord|mikro)/.test(t) && !/lautstärke/.test(t)) {
+  // „Mach Discord an“ heisst Discord oeffnen (weiter unten), nicht das Mikrofon umschalten
+  if (/(discord|mikro|mikrofon).*(stumm|mute|aus\b|an\b|ein\b)|(stumm|mute).*(discord|mikro)/.test(t) && !/lautstärke/.test(t)
+    && !/^(?:mach|schalt\w*)\s+(?:das\s+)?discord\s+(?:an|ein|auf)$/.test(t)) {
     return FX.discordAction(/(taub|deafen|ton|kopfhörer)/.test(t) ? 'deafen' : 'mute');
   }
   if (/(taub|deafen)/.test(t)) return FX.discordAction('deafen');
@@ -517,8 +545,8 @@ async function local(raw) {
   }
 
   // Mini-Modus, Game-Modus
-  if (/(mini ?modus|mini ?leiste|kleine leiste)\s*(an|ein|starten)?$/.test(t) && !/(aus|beenden)/.test(t)) { setTimeout(() => FX.setMini(true), 1200); return 'Ich mache mich klein.'; }
-  if (/(mini ?modus|mini ?leiste)\s*(aus|beenden)|(groß|vollbild|normal)\s*(machen|anzeigen)$|^mach dich groß/.test(t)) { FX.setMini(false); return ok(); }
+  if (/(mini[- ]?modus|mini[- ]?leiste|kleine leiste)\s*(an|ein|starten)?$/.test(t) && !/(aus|beenden)/.test(t)) { setTimeout(() => FX.setMini(true), 1200); return 'Ich mache mich klein.'; }
+  if (/(mini[- ]?modus|mini[- ]?leiste)\s*(aus|beenden)|(groß|vollbild|normal)\s*(machen|anzeigen)$|^mach dich groß/.test(t)) { FX.setMini(false); return ok(); }
   if (/(game|gaming|spiele)[- ]?modus\s*(an|ein|starten)/.test(t)) { await FX.enterGame(null, true); return sir('Game-Modus aktiv. Viel Erfolg, {t}.'); }
   if (/(game|gaming|spiele)[- ]?modus\s*(aus|beenden)/.test(t)) { await FX.leaveGame(); return ok(); }
 
@@ -534,7 +562,7 @@ async function local(raw) {
   if ((m = raw.match(/^(?:bitte\s+)?(?:notiz|notiere|notier|schreib auf|schreibe auf)\s*[:,]?\s+(.+)$/i))) {
     const text = m[1].trim();
     notes.unshift({ id: uid(), title: text.split(/\s+/).slice(0, 4).join(' '), text, updated: Date.now() });
-    saveNotes(); ctx.rerender?.();
+    saveNotes(); window.dispatchEvent(new Event('notes-changed')); ctx.rerender?.(); // auch die offene Notizen-Seite zeigt sie
     return 'Notiert.';
   }
   if ((m = raw.match(/^(?:bitte\s+)?(?:füge|setz|setze|schreib|schreibe|pack)\s+(.+?)\s+(?:auf|zu|zur|in)\s+(?:die\s+|meine\s+|meiner\s+)?(?:to-?do|aufgaben|einkaufs)?-?\s*liste(?:\s+hinzu)?$/i))
@@ -558,7 +586,7 @@ async function local(raw) {
     alarms.push({ id: uid(), time: `${hh}:${mm}`, label: 'Jarvis', on: true }); saveAlarms(); ctx.rerender?.();
     return `Wecker gestellt auf ${+hh} Uhr${+mm ? ' ' + +mm : ''}.`;
   }
-  if (/pomodoro/.test(t) && !/(aus|stopp|beenden)/.test(t)) { voiceTimer(25 * 60); await setFocus(true, 25); return 'Fokus-Runde läuft: 25 Minuten.'; }
+  if (/pomodoro/.test(t) && !/(aus|stopp|beend|abbrech|brich)/.test(t)) { await voicePomodoro(); return 'Fokus-Runde läuft: 25 Minuten.'; }
 
   // Design
   const COLORS = { lila: '#7c6cff', violett: '#a855f7', blau: '#3b82f6', eisblau: '#38bdf8', hellblau: '#38bdf8', türkis: '#14b8a6', grün: '#22c55e', gelb: '#eab308', orange: '#f97316', rot: '#ef4444', pink: '#ec4899', rosa: '#ec4899' };
@@ -571,7 +599,8 @@ async function local(raw) {
     settings.effect = off ? 'none' : ({ schnee: 'snow', blüten: 'blossoms', blätter: 'leaves' }[m[1]] || 'auto'); ctx.set?.('effect');
     return ok();
   }
-  if ((m = t.match(/widget\s+(.+?)\s+(an|ein|einblenden|anzeigen|aus|ausblenden|weg)$/))) {
+  // „Widget Wetter aus“ und „Wetter-Widget ausblenden“
+  if ((m = t.match(/widget\s+(.+?)\s+(an|ein|einblenden|anzeigen|aus|ausblenden|weg)$/) || t.match(/^(?:das\s+|den\s+)?(.+?)[- ]?widget\s+(an|ein|einblenden|anzeigen|aus|ausblenden|weg)$/))) {
     const N = (x) => x.toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
     const id = Object.keys(WIDGETS).find((k) => N(WIDGETS[k].name).includes(N(m[1])) || N(m[1]).includes(N(WIDGETS[k].name)));
     const w = id && settings.layout.find((x) => x.id === id);
@@ -581,7 +610,8 @@ async function local(raw) {
   }
 
   // Fenster und PC
-  if (/(minimier|versteck dich|ausblenden|geh weg|verschwinde)/.test(t)) { setTimeout(() => invoke('hide_window'), 1500); return sir('Ich bin unsichtbar, {t}.'); }
+  // „ausblenden“ nur fuer das Fenster selbst (nicht „Wetter ausblenden“)
+  if (/(minimier|versteck dich|^(?:(?:das\s+)?(?:fenster|homescreen|dich)\s+)?ausblenden$|blend\w*\s+dich\s+aus|geh weg|verschwinde)/.test(t)) { setTimeout(() => invoke('hide_window'), 1500); return sir('Ich bin unsichtbar, {t}.'); }
   if (/vollbild\s+(an|ein)/.test(t)) { settings.fullscreen = true; ctx.set?.('fullscreen'); return ok(); }
   if (/vollbild\s+aus/.test(t)) { settings.fullscreen = false; ctx.set?.('fullscreen'); return ok(); }
   if (/(sperr\w*\s+(den\s+)?(pc|computer|rechner|bildschirm)|(pc|computer|bildschirm)\s+sperren)/.test(t)) { setTimeout(() => invoke('power', { action: 'lock' }), 1200); return 'Gesperrt.'; }
@@ -606,7 +636,7 @@ async function local(raw) {
   if (/(welcher tag|welches datum|den wievielten|datum)/.test(t)) return 'Heute ist ' + new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }) + '.';
 
   // Wetter
-  if (/(wetter|temperatur|regnet|regen|wie warm|wie kalt|grad draußen|schirm|jacke)/.test(t)) return weatherText(/morgen/.test(t));
+  if (/(wetter|temperatur|regnet|regen|wie warm|wie kalt|grad draußen|schirm|jacke)/.test(t) && !/(cpu|gpu|prozessor|grafikkarte|\bpc\b|computer|rechner)/.test(t)) return weatherText(/morgen/.test(t));
 
   // Timer
   if (/(timer|wecker|erinnere mich)/.test(t) && (m = t.match(/(\d+|[a-zäöüß]+)\s+(sekunden?|minuten?|stunden?)/))) {
@@ -618,19 +648,21 @@ async function local(raw) {
       return `Timer läuft: ${n === 0.5 ? 'eine halbe ' + unit : n === 1 ? 'eine ' + unit : n + ' ' + unit + 'n'}.`;
     }
   }
-  if (/timer (aus|stopp|stoppen|abbrechen|beenden)/.test(t)) return stopVoiceTimer() ? ok() : 'Es läuft gerade kein Timer.';
+  if (/(timer|pomodoro) (aus|stopp|stoppen|abbrechen|beenden)|(stopp?|stoppe|beende|brich)\s+(?:den\s+|die\s+)?(timer|pomodoro)/.test(t)) return stopVoiceTimer() ? ok() : 'Es läuft gerade kein Timer.';
 
   // Lautstaerke
   if (/(lauter|lautstärke hoch|mehr lautstärke)/.test(t)) { const v = await setVol((x) => x + 0.1); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; }
   if (/(leiser|lautstärke runter|weniger lautstärke)/.test(t)) { const v = await setVol((x) => x - 0.1); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; }
-  if ((m = t.match(/lautstärke (?:auf )?(\d+|[a-zäöüß]+)/))) { const n = num(m[1]); if (n >= 0) { const v = await setVol(() => n / 100); return `Lautstärke ${v} Prozent.`; } }
-  if (/(stumm|ton aus|mute)/.test(t)) { await invoke('set_mute', { muted: true }).catch(() => {}); pollAudio(); return ok(); }
-  if (/(ton an|ton wieder an|stummschaltung aus)/.test(t)) { await invoke('set_mute', { muted: false }).catch(() => {}); pollAudio(); return ok(); }
+  if ((m = t.match(/lautstärke (?:auf )?(\d+|[a-zäöüß]+)/))) { const n = num(m[1]); if (n >= 0) { const v = await setVol(() => n / 100); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; } }
+  /* Ton-an zuerst: "stummschaltung aus" enthaelt "stumm" */
+  if (/(ton an|ton wieder an|stummschaltung aus)/.test(t)) { await invoke('set_mute', { mute: false }).catch(() => {}); pollAudio(); return ok(); }
+  if (/(stumm|ton aus|mute)/.test(t)) { await invoke('set_mute', { mute: true }).catch(() => {}); pollAudio(); return ok(); }
 
   // Musik
-  if (/(nächste[rsn]? (lied|song|titel|track)|überspring|skip|nächstes)/.test(t)) { await mediaControl('next'); return ok(); }
-  if (/(vorherige[rsn]?|letzte[rsn]? (lied|song|titel)|zurück)/.test(t)) { await mediaControl('prev'); return ok(); }
-  if (/(pause|musik (aus|stopp|anhalten)|halt die musik|stopp die musik)/.test(t)) { if (state.media?.playing !== false) await mediaControl('toggle'); return ok(); }
+  // Nur eindeutige Musikbefehle: „was steht als nächstes an“ oder „geh zurück“ ueberspringen keinen Song
+  if (/(nächste[rsn]? (lied|song|titel|track)|überspring|\bskip\b|^nächstes$)/.test(t)) { await mediaControl('next'); return ok(); }
+  if (/(vorherige[rsn]? (lied|song|titel|track)|letzte[rsn]? (lied|song|titel)|(lied|song|titel|track|eins) zurück|^(vorherige[rsn]?|zurück)$)/.test(t)) { await mediaControl('prev'); return ok(); }
+  if (/(pause|musik (aus|stopp?|anhalten)|halt die musik|stopp? die musik)/.test(t)) { if (state.media?.playing !== false) await mediaControl('toggle'); return ok(); }
   if (/^(musik (an|weiter|fortsetzen)|weiter ?spielen|play|fortsetzen|mach musik an)$/.test(t)) { if (!state.media?.playing) await mediaControl('toggle'); return ok(); }
   if (/(was läuft|welches lied|welcher song|was ist das für ein lied|was hör ich)/.test(t)) {
     const md = state.media;
@@ -640,8 +672,15 @@ async function local(raw) {
     const on = !/(aus|stopp|beenden)/.test(t);
     try { await SP.api('PUT', `/me/player/shuffle?state=${on}`); return ok(); } catch { return 'Das kann ich leider nicht. Spotify muss dafür laufen.'; }
   }
+  // "Spiel Apex Legends", "Spiel mal League": Spiele aus dem Regal (und bekannte Spiele) starten, nicht in Spotify suchen
+  if ((m = t.match(/^(?:spiel mal|spiele|spiel|play)\s+(?:das spiel\s+)?(.+?)(?:\s+(?:an|starten))?$/)) && !/spotify/.test(t)) {
+    const N = (x) => String(x).toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
+    const n = N(m[1]);
+    const shelf = n.length >= 3 && settings.games.some((g) => { const gn = N(g.name); return gn === n || gn.startsWith(n); });
+    if (shelf || /^(league|valorant|lol|minecraft|fortnite)\b/.test(m[1])) return openNamed(/^lol\b/.test(m[1]) ? 'league of legends' : m[1]);
+  }
   // "Spiel Musik von Linkin Park", "Spiel was von Apache 207", "Spiel meine Playlist Gym", "Spiel Numb"
-  if ((m = t.match(/^(spiel|spiele|spiel mal|play|leg|mach)\s+(.+?)(?:\s+(?:auf|bei|in|mit) spotify)?(?:\s+(?:an|auf|ab))?$/)) && !(m[1] === 'mach' && !/^(musik|lieder|songs|was|etwas)\s/.test(m[2])) && !/^(league|valorant|lol|minecraft|fortnite)\b/.test(m[2]) && (m = [m[0], m[2]])) {
+  if ((m = t.match(/^(spiel mal|spiele|spiel|play|leg|mach)\s+(.+?)(?:\s+(?:auf|bei|in|mit) spotify)?(?:\s+(?:an|auf|ab))?$/)) && !(m[1] === 'mach' && !/^(musik|lieder|songs|was|etwas)\s/.test(m[2])) && (m = [m[0], m[2]])) {
     const what = m[1];
     const artist = (what.match(/^(?:musik|lieder|songs|was|etwas|sachen|die hits|hits|das beste|alles)\s+(?:von|vom)\s+(.+)$/) || what.match(/^(?:von|vom)\s+(.+)$/))?.[1];
     const pl = what.match(/^(?:meine\s+|die\s+)?playlist\s+(.+)$/)?.[1];
@@ -668,8 +707,9 @@ async function local(raw) {
   }
 
   // Fokus, Profile, Seiten
-  if (/fokus.*(an|ein|start)/.test(t)) { await setFocus(true, 25); return sir('Fokus-Modus aktiv. Ich halte Ihnen den Rücken frei, {t}.'); }
-  if (/fokus.*(aus|beenden|stopp)/.test(t)) { await setFocus(false); return 'Fokus-Modus beendet.'; }
+  // Ganze Woerter und „aus“ zuerst: in „Fokus aus, danke“ steckt sonst „an“ (d-an-ke), in „keine“ ein „ein“
+  if (/fokus.*\b(aus|ausschalten|abschalten|beenden|beende|stopp?|stoppen|deaktivieren)\b/.test(t)) { await setFocus(false); return 'Fokus-Modus beendet.'; }
+  if (/fokus.*\b(an|ein|einschalten|anschalten|start|starten|aktivieren)\b/.test(t)) { await setFocus(true); return sir('Fokus-Modus aktiv. Ich halte Ihnen den Rücken frei, {t}.'); }
   if ((m = t.match(/(?:profil|modus)\s+(\S+)/)) && ctx.profile(m[1])) return ok();
 
   // Websuche
@@ -682,11 +722,18 @@ async function local(raw) {
   if ((m = t.match(/^(?:öffne|öffnen|starte|start|zeig mir|zeige|zeig)\s+(.+?)(?:\s+(?:auf|an))?$/) || t.match(/^mach\s+(.+?)\s+(?:auf|an)$/))) {
     const name = m[1].replace(/^(das|die|den|mein|meine|meinen)\s+/, '');
     if (ctx.page(name)) return ok();
-    const label = await ctx.open(name);
-    if (label) return sir(pick([`${label} startet, {t}.`, `Ich öffne ${label}.`]));
-    return `Das kann ich leider nicht. ${name.replace(/^./, (c) => c.toUpperCase())} habe ich auf diesem PC nicht gefunden.`;
+    return openNamed(name);
   }
   return null;
+}
+// Spiel oder Programm per Name starten und passend antworten (abgelehnter Start wird angesagt statt zu haengen)
+async function openNamed(name) {
+  let label;
+  try { label = await ctx.open(name); } catch (e) {
+    return /nicht erlaubt/i.test(String(e)) ? sir('Der Start wurde nicht erlaubt, {t}.') : `${name.replace(/^./, (c) => c.toUpperCase())} konnte nicht gestartet werden.`;
+  }
+  if (label) return sir(pick([`${label} startet, {t}.`, `Ich öffne ${label}.`]));
+  return `Das kann ich leider nicht. ${name.replace(/^./, (c) => c.toUpperCase())} habe ich auf diesem PC nicht gefunden.`;
 }
 
 // ---------------------------------------------------------------- KI-Gehirn (optional)
@@ -820,7 +867,7 @@ export function initJarvis(c) {
     toast(m, true);
   });
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); converse({ greet: false }); }
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'j' && !keysInjected()) { e.preventDefault(); converse({ greet: false }); }
   });
   onSettings((k) => { if (k === 'jarvis') renderPill(); });
   window.speechSynthesis?.addEventListener?.('voiceschanged', () => {});

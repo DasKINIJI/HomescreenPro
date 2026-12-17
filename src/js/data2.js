@@ -131,7 +131,10 @@ async function henrik(path) {
   return JSON.parse(await invoke('fetch_text', { url: 'https://api.henrikdev.xyz' + path, headers: { Authorization: settings.valorant.apiKey.trim(), Accept: 'application/json' } }));
 }
 
+let valSeq = 0; // nur die neueste Abfrage schreibt state.valorant (Account-Wechsel waehrend des Ladens)
 export async function loadValorant() {
+  const seq = ++valSeq;
+  state.valorantLoading = false; // eine aeltere, noch laufende Abfrage zaehlt nicht mehr
   const acc = activeValAccount();
   const cache = JSON.parse(localStorage.getItem(VAL_CACHE) || '{}');
   if (!acc) { state.valorant = null; state.valorantError = 'NO_ACCOUNT'; emit('valorant'); return; }
@@ -176,10 +179,14 @@ export async function loadValorant() {
       matches: list, at: Date.now(),
       history: (Array.isArray(hist.data) ? hist.data : []).map((h) => ({ t: (h.date_raw || 0) * 1000, elo: h.elo, change: h.mmr_change_to_last_game, tier: h.currenttierpatched || '' })).filter((h) => h.t && typeof h.elo === 'number'),
     };
-    cache[acc.riotId.toLowerCase()] = data;
-    localStorage.setItem(VAL_CACHE, JSON.stringify(cache));
+    // Cache frisch lesen: eine parallele Abfrage fuer einen anderen Account hat ihn evtl. schon ergaenzt
+    const fresh = JSON.parse(localStorage.getItem(VAL_CACHE) || '{}');
+    fresh[acc.riotId.toLowerCase()] = data;
+    localStorage.setItem(VAL_CACHE, JSON.stringify(fresh));
+    if (seq !== valSeq) return;
     state.valorant = data; state.valorantError = null;
   } catch (e) {
+    if (seq !== valSeq) return;
     const msg = String(e);
     state.valorant = cache[acc.riotId.toLowerCase()] || null;
     state.valorantError = /HTTP 40[13]/.test(msg) ? 'API-Schlüssel ungültig. Bitte in den Einstellungen prüfen.'

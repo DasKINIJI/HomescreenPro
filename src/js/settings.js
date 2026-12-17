@@ -7,7 +7,7 @@ import { VAL_REGIONS, parseTrackerUrl, riotIdFromClient, loadValorant, syncSteam
 import { EFFECTS } from './effects.js';
 import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS, parseProfileUrl } from './data.js';
 import { saveBgFile, applyBackground } from './background.js';
-import { toast, setSettingsOpener } from './ui.js';
+import { toast, setSettingsOpener, syncInert } from './ui.js';
 import { esc } from './widgets.js';
 import * as JV from './jarvis.js';
 import * as FX from './features.js';
@@ -92,6 +92,8 @@ export function initSettings(apply) {
   };
   modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden && !recording) close(); });
+  // Profil im Hintergrund gewechselt (Uhrzeit, Jarvis, Game-Modus): Widget-Liste neu zeichnen, sonst aendert sie das falsche Profil
+  window.addEventListener('profile-switched', () => { if (!modal.hidden && current === 'widgets') show('widgets'); });
   setSettingsOpener(open);
 }
 
@@ -127,33 +129,67 @@ function filterNav(q) {
   else none?.remove();
 }
 
+let returnFocus = null, returnKey = null;
 export function open(tab = current) {
+  // Frisch geoeffnet: oben anfangen und merken, wohin der Fokus beim Schliessen zurueck soll
+  const fresh = modal.hidden;
+  if (fresh) { returnFocus = document.activeElement; returnKey = selKey(returnFocus); }
   modal.hidden = false;
+  syncInert(); // App dahinter sperren: Tab bleibt in den Einstellungen
+  if (fresh) content.scrollTop = 0;
   searchIndex = null;
   const q = modal.querySelector('#setSearch'); if (q.value) { q.value = ''; filterNav(''); }
   show(TABS[tab] ? tab : 'general');
+  modal.querySelector('[data-tab].active')?.focus({ preventScroll: true });
 }
-export function close() { modal.hidden = true; }
+export function close() {
+  stopRec?.();
+  modal.hidden = true;
+  syncInert();
+  // Der Knopf kann inzwischen neu gezeichnet worden sein (z. B. Profil-Leiste): dann seinen Nachfolger nehmen
+  const back = returnFocus?.isConnected ? returnFocus : returnKey && document.querySelector(returnKey);
+  back?.focus({ preventScroll: true });
+  returnFocus = returnKey = null;
+}
 
 function changed(key) { saveSettings(key); applyAll(key); }
 
 const sw = (key, checked) => `<label class="switch"><input type="checkbox" data-key="${key}" ${checked ? 'checked' : ''}><span></span></label>`;
 const row = (title, sub, control) => `<div class="row"><div class="txt"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</div>${control}</div>`;
 
+const bkLastText = () => (settings.backup.last ? 'Letzte Sicherung: ' + new Date(settings.backup.last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'Noch keine Sicherung.');
+
 let recording = false;
+// Laufender Sprachpaket-Download; ausserhalb des Tabs, damit er nach Tab-Wechsel oder neu Oeffnen sichtbar bleibt
+let speechDl = null;
+let stopRec = null; // beendet eine laufende Tastenkuerzel-Aufnahme (beim Schliessen oder Tab-Wechsel)
+
+// Element fuer Fokus wiederfinden (nach dem Neuzeichnen): per id oder allen data-Attributen
+function selKey(el) {
+  if (!el || el === document.body || !el.attributes) return null;
+  if (el.id) return '#' + CSS.escape(el.id);
+  const attrs = [...el.attributes].filter((a) => a.name.startsWith('data-'));
+  return attrs.length ? attrs.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : null;
+}
 
 function show(tab) {
+  stopRec?.();
+  // Gleiche Seite neu gezeichnet (Schalter, Loeschen …): Scroll-Position und Fokus behalten
+  const sameTab = tab === current;
+  const keepTop = sameTab ? content.scrollTop : 0;
+  const refocus = sameTab && content.contains(document.activeElement) ? selKey(document.activeElement) : null;
   current = tab;
   modal.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   try {
     content.innerHTML = tabHtml(tab);
     bind(tab);
+    if (refocus) content.querySelector(refocus)?.focus({ preventScroll: true });
   } catch (e) {
     D14.logError('Einstellungen: ' + (TABS[tab]?.name || tab), e);
     content.innerHTML = `<button class="icon-btn modal-close" data-close>${icon('x')}</button><h3>${TABS[tab]?.name || ''}</h3><p class="lead">Diese Seite konnte nicht geladen werden: ${esc(e.message || e)}</p>`;
     content.querySelector('[data-close]').onclick = close;
   }
-  content.scrollTop = 0;
+  content.scrollTop = keepTop;
 }
 
 /** Baut den Inhalt einer Kategorie (ohne Ereignisse) */
@@ -308,7 +344,7 @@ function tabHtml(tab) {
       const sp = settings.soundpad, dk = settings.discordKeys;
       html = head('Sound-Pad & Discord', 'Sounds und Memes per Klick oder Sprache abspielen und Discord per Sprache steuern.')
         + `<div class="section-label">Sounds</div>`
-        + `<div class="mem-list">${sp.sounds.map((x, i) => `<div class="mem-item"><input class="input" style="width:52px;text-align:center" data-se="${i}" value="${esc(x.emoji || '🔊')}" maxlength="4"><input class="input grow" data-sn="${i}" value="${esc(x.name)}"><button class="icon-btn" data-sp="${i}" title="Abspielen">${icon('play')}</button><button class="icon-btn" data-sd="${i}" title="Löschen">${icon('trash')}</button></div>`).join('') || '<div class="help" style="margin:0">Noch keine Sounds.</div>'}</div>
+        + `<div class="mem-list">${sp.sounds.map((x, i) => `<div class="mem-item"><input class="input" style="width:52px;text-align:center" data-se="${i}" value="${esc(x.emoji || '🔊')}" maxlength="16"><input class="input grow" data-sn="${i}" value="${esc(x.name)}"><button class="icon-btn" data-sp="${i}" title="Abspielen">${icon('play')}</button><button class="icon-btn" data-sd="${i}" title="Löschen">${icon('trash')}</button></div>`).join('') || '<div class="help" style="margin:0">Noch keine Sounds.</div>'}</div>
           <div class="add-row" style="margin-top:8px"><label class="btn primary">${icon('plus')} Sound-Dateien hinzufügen<input type="file" id="spAdd" accept=".mp3,.wav,.ogg,.flac,audio/*" multiple hidden></label><span class="muted" style="font-size:12px">MP3, WAV, OGG oder FLAC, bis 15 MB</span></div>`
         + row('Ausgabegerät', 'Wohin die Sounds gespielt werden. Für Discord: „CABLE Input“ (siehe Anleitung unten).', `<select class="input" id="spDev"><option value="">Standard-Lautsprecher</option></select>`)
         + row('Selbst mithören', 'Spielt den Sound zusätzlich auf deinen normalen Lautsprechern/Kopfhörern.', `<label class="switch"><input type="checkbox" id="spMon" ${sp.monitor ? 'checked' : ''}><span></span></label>`)
@@ -365,13 +401,14 @@ function tabHtml(tab) {
             <button class="choice ${settings.theme === k ? 'on' : ''}" data-theme-pick="${k}"><div class="th-prev th-${k}"><i></i><i></i><i></i></div><b>${t.name}${k === 'classic' ? ' <small class="muted">(Standard)</small>' : ''}</b><small>${t.desc}</small></button>`).join('')}</div>
           <div class="section-label">Akzentfarbe</div>
           <div class="swatches">${ACCENTS.map(([n, c]) => `<button class="swatch ${settings.accent.toLowerCase() === c ? 'on' : ''}" title="${n}" data-accent="${c}" style="background:${c}"></button>`).join('')}
-            <label style="display:flex;align-items:center;gap:8px;margin-left:10px;color:var(--muted);font-size:12.5px">Eigene: <input type="color" id="accentPick" value="${settings.accent}"></label></div>
+            <label style="display:flex;align-items:center;gap:8px;margin-left:10px;color:var(--muted);font-size:12.5px">Eigene: <input type="color" id="accentPick" value="${esc(settings.accent)}"></label></div>
           <div class="section-label">Hintergrund</div>
           <div class="choice-grid">${Object.entries(BACKGROUNDS).map(([k, b]) => `
             <button class="choice ${settings.background === k ? 'on' : ''}" data-bg="${k}">
-              <div class="bg-prev" style="background:${b.gradient ? `radial-gradient(circle at 80% 0%, ${settings.accent}55, transparent 70%), ${b.v[0]}` : `linear-gradient(90deg, ${b.v[1]} 25%, ${b.v[0]} 25%, ${b.v[0]} 40%, ${b.v[2]} 40%)`}"></div>
+              <div class="bg-prev" style="background:${b.gradient ? `radial-gradient(circle at 80% 0%, ${esc(settings.accent)}55, transparent 70%), ${b.v[0]}` : `linear-gradient(90deg, ${b.v[1]} 25%, ${b.v[0]} 25%, ${b.v[0]} 40%, ${b.v[2]} 40%)`}"></div>
               <b>${b.name}</b></button>`).join('')}</div></div>
           <div class="section-label">Darstellung</div>`
+        + row('Farbe aus dem Albumcover', 'Die Akzentfarbe folgt dem Cover des laufenden Songs. Läuft nichts oder hat das Cover keine klare Farbe, gilt die normale Akzentfarbe.', sw('accentFromCover', settings.accentFromCover))
         + row('Glas-Effekt', 'Karten leicht durchsichtig mit Unschärfe.', sw('glass', settings.glass))
         + `<div class="section-label">Eigenes Hintergrundbild oder -video</div>`
         + row('Hintergrund', 'Ein Bild (JPG/PNG/GIF) oder Video (MP4/WebM) von deinem PC. Videos laufen ohne Ton.',
@@ -396,12 +433,13 @@ function tabHtml(tab) {
       break;
     case 'games':
       html = head('Spiele', 'Kacheln zum Starten deiner Spiele. Du kannst auch eine Verknüpfung vom Desktop direkt auf das Homescreen-Fenster ziehen.')
-        + `<div class="game-edit" style="color:var(--dim);font-size:11.5px"><span>Symbol</span><span>Name</span><span>Pfad oder Link</span><span>Startoptionen</span><span>Farbe</span><span></span></div>
+        + `<div class="game-edit" style="color:var(--dim);font-size:11.5px"><span>Symbol</span><span>Name</span><span>Pfad oder Link</span><span>Startoptionen</span><span>Prozess</span><span>Farbe</span><span></span></div>
           ${settings.games.map((g, i) => `<div class="game-edit">
-            <input class="input emoji" data-g="${i}" data-f="icon" value="${esc(g.icon || '')}" maxlength="4">
+            <input class="input emoji" data-g="${i}" data-f="icon" value="${esc(g.icon || '')}" maxlength="16">
             <input class="input" data-g="${i}" data-f="name" value="${esc(g.name)}">
             <input class="input" data-g="${i}" data-f="target" value="${esc(g.target)}">
             <input class="input" data-g="${i}" data-f="args" value="${esc(g.args || '')}" placeholder="optional">
+            <input class="input" data-g="${i}" data-f="process" value="${esc(g.process || '')}" placeholder="z. B. game.exe" title="Name der .exe im Task-Manager (mehrere mit Komma), für Spielzeit und Game-Modus">
             <input type="color" data-g="${i}" data-f="color" value="${esc(g.color || '#555555')}">
             <button class="icon-btn" data-gdel="${i}" title="Entfernen">${icon('trash')}</button></div>`).join('')}
           <div class="add-row" style="margin-top:12px">
@@ -498,9 +536,9 @@ function tabHtml(tab) {
         + `<div class="add-row" style="margin-top:4px"><input class="grow" id="dsCode" placeholder="Design-Code von einem Freund einfügen (beginnt mit HSD1.)"><label class="btn small">${icon('upload')} Datei<input type="file" id="dsImp" accept=".txt,.hsdesign" hidden></label><button class="btn small primary" id="dsApply">${icon('check')} Übernehmen</button></div>
           <div class="help">Beim Übernehmen werden nur Aussehen und Widget-Anordnung ersetzt. Deine Notizen, Termine, Spiele und Accounts bleiben.</div>
           <div class="section-label">Sicherung</div>`
-        + row('Automatisch sichern', 'Einmal am Tag eine Sicherung von Einstellungen, Notizen, Terminen, To-dos, Spielzeit und Layout. Die letzten 10 werden behalten.', `<label class="switch"><input type="checkbox" id="bkAuto" ${settings.backup.auto ? 'checked' : ''}><span></span></label>`)
+        + row('Automatisch sichern', 'Einmal am Tag eine Sicherung von Einstellungen, Notizen, Terminen, To-dos, Spielzeit und Layout. Die letzten 10 werden behalten. Die Tondateien des Sound-Pads sind nicht enthalten: Nach dem Wiederherstellen auf einem neuen PC die Sounds neu hinzufügen.', `<label class="switch"><input type="checkbox" id="bkAuto" ${settings.backup.auto ? 'checked' : ''}><span></span></label>`)
         + row('Sicherungs-Ordner', 'Leer = automatisch: Dokumente\\Homescreen-Sicherung. Du kannst auch einen OneDrive-Ordner eintragen, dann liegt die Sicherung zusätzlich in der Cloud.', `<input class="input" id="bkDir" value="${esc(settings.backup.dir)}" placeholder="automatisch" style="width:260px">`)
-        + row('Jetzt sichern', settings.backup.last ? 'Letzte Sicherung: ' + new Date(settings.backup.last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'Noch keine Sicherung.', `<div style="display:flex;gap:6px"><button class="btn primary" id="bkNow">${icon('download')} Sichern</button><button class="btn" id="bkOpen">${icon('folder')} Ordner öffnen</button></div>`)
+        + row('Jetzt sichern', `<span id="bkLast">${bkLastText()}</span>`, `<div style="display:flex;gap:6px"><button class="btn primary" id="bkNow">${icon('download')} Sichern</button><button class="btn" id="bkOpen">${icon('folder')} Ordner öffnen</button></div>`)
         + `<div class="bk-list" id="bkList"></div>`
         + row('Schlüssel mitsichern', 'Aus = API-Schlüssel (Groq, Gemini, Claude, Riot, HenrikDev), Freunde-Code und Online-Kalender-Links kommen nicht in die Sicherung. Beim Wiederherstellen bleiben deine aktuellen Schlüssel erhalten.', `<label class="switch"><input type="checkbox" id="bkKeys" ${settings.backup.withKeys ? 'checked' : ''}><span></span></label>`)
         + `<div class="help">${settings.backup.withKeys ? 'Achtung: Die Sicherung enthält deine Schlüssel. Gib die Datei darum nicht weiter und lege sie nicht in einen geteilten Ordner.' : 'Die Sicherung enthält keine Schlüssel.'} Zum Teilen des Aussehens ist der Design-Code oben da.</div>`
@@ -621,7 +659,7 @@ function statusRows() {
   const brain = j.brain && (j.brain === 'claude' ? j.apiKey : j[j.brain + 'Key']);
   add('KI-Gehirn', !j.brain ? 'off' : brain ? 'ok' : 'bad', !j.brain ? 'Aus: Jarvis nutzt nur die eingebauten Befehle.' : brain ? `${j.brain === 'groq' ? 'Groq' : j.brain === 'gemini' ? 'Gemini' : 'Claude'} eingerichtet` : 'Schlüssel fehlt.', 'jarvis');
   add('Freunde', !settings.friends.enabled ? 'off' : friendFeed.error ? 'bad' : 'ok', !settings.friends.enabled ? 'Ausgeschaltet.' : friendFeed.error || `${friendFeed.list.length} Freunde im Feed`, 'friends', 'friends');
-  add('Sicherung', !settings.backup.auto ? 'warn' : settings.backup.last && Date.now() - new Date(settings.backup.last) < 3 * 86400000 ? 'ok' : 'warn', settings.backup.last ? 'Letzte Sicherung: ' + new Date(settings.backup.last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'Noch keine Sicherung.', 'backup');
+  add('Sicherung', !settings.backup.auto ? 'warn' : settings.backup.last && Date.now() - new Date(settings.backup.last) < 3 * 86400000 ? 'ok' : 'warn', bkLastText(), 'backup');
   const full = D14.fullDrives();
   add('Speicherplatz', !D14.pc.drives.length ? 'warn' : full.length ? 'bad' : 'ok', !D14.pc.drives.length ? 'Noch nicht gemessen.' : full.length ? `Fast voll: ${full.map((d) => d.mount.replace(/\\$/, '')).join(', ')}. Im Widget „Speicher & Treiber“ siehst du die größten Ordner.` : 'Überall genug frei.', null, 'drives');
   const g = D14.pc.gpu.find((x) => D14.vendorOf(x) === 'nvidia' || D14.vendorOf(x) === 'amd') || D14.pc.gpu[0];
@@ -650,7 +688,7 @@ function bind(tab) {
   const $ = (s) => content.querySelector(s);
   const $$ = (s) => content.querySelectorAll(s);
   content.querySelector('[data-close]').onclick = close;
-  $$('[data-key]').forEach((el) => (el.onchange = () => { settings[el.dataset.key] = el.checked; changed(el.dataset.key === 'profileAuto' ? 'profiles' : el.dataset.key); }));
+  $$('[data-key]').forEach((el) => (el.onchange = () => { settings[el.dataset.key] = el.checked; changed(el.dataset.key); }));
   $$('[data-text]').forEach((el) => (el.oninput = () => { settings[el.dataset.text] = el.value.trim(); changed(el.dataset.text); }));
   $$('[data-range]').forEach((el) => (el.oninput = () => { settings[el.dataset.range] = +el.value; changed(el.dataset.range); }));
 
@@ -664,21 +702,40 @@ function bind(tab) {
     $('#setupAgain').onclick = () => { close(); window.__runSetup?.(); };
     const kbd = $('#kbd');
     kbd.onclick = () => {
+      if (recording) return;
       recording = true; kbd.classList.add('rec'); kbd.textContent = 'Tasten drücken …';
+      kbd.focus({ preventScroll: true }); // verlaesst der Fokus den Knopf (Klick ins Namensfeld …), endet die Aufnahme
       const handler = async (e) => {
+        // Tab ohne Strg/Alt: Aufnahme abbrechen und normal zum naechsten Feld springen
+        if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) return finish(settings.shortcut);
         e.preventDefault(); e.stopPropagation();
         if (e.key === 'Escape') return finish(settings.shortcut);
-        if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+        // AltGr meldet sich als „AltGraph“ (mit Strg+Alt): ist nur ein Modifikator, auf die eigentliche Taste warten
+        if (['Control', 'Alt', 'AltGraph', 'Shift', 'Meta', 'OS'].includes(e.key)) return;
         const mods = [];
         if (e.ctrlKey) mods.push('Ctrl');
         if (e.altKey) mods.push('Alt');
         if (e.shiftKey) mods.push('Shift');
         if (e.metaKey) mods.push('Super');
-        if (!mods.length) { toast('Bitte mit Strg, Alt oder Umschalt kombinieren', true); return; }
+        // Buchstaben/Ziffern nach der Beschriftung (e.key), nicht nach der US-Position (e.code): auf QWERTZ ist Z sonst Y.
+        // ß, ü, ö, ä, # usw. passen nicht zu den Windows-Tastencodes. F-Tasten, Pfeile, Leertaste usw. bleiben bei e.code.
         let key = e.code;
-        if (key.startsWith('Key')) key = key.slice(3);
-        else if (key.startsWith('Digit')) key = key.slice(5);
+        if (/^(Key|Digit|Minus|Equal|Bracket|Semicolon|Quote|Backquote|Backslash|IntlBackslash|Comma|Period|Slash)/.test(key)) {
+          const ch = e.key.length === 1 ? e.key.toUpperCase() : '';
+          const punct = { '+': 'Equal', ',': 'Comma', '-': 'Minus', '.': 'Period' };
+          if (/^[A-Z0-9]$/.test(ch)) key = ch;
+          else if (punct[ch]) key = punct[ch];
+          else if (/^(Key|Digit)/.test(key)) key = key.replace(/^(Key|Digit)/, ''); // Strg+Alt (= AltGr) liefert z. B. „@“ statt „q“
+          else { toast('Bitte eine Buchstaben-, Zahlen- oder F-Taste verwenden', true); return; }
+        }
+        // Nur Umschalt + normale Taste wuerde jeden Grossbuchstaben in allen Programmen abfangen
+        if (!mods.length || (mods.length === 1 && mods[0] === 'Shift' && !/^F\d{1,2}$/.test(key))) { toast('Bitte mit Strg oder Alt kombinieren', true); return; }
         const acc = [...mods, key].join('+');
+        // Strg + Buchstabe (Kopieren, Einfügen …) und Windows-Kürzel wie Alt+F4 würden sonst in allen Programmen fehlen
+        if (/^Ctrl\+[A-Z]$|^Ctrl\+(Shift\+)?(Escape|Tab)$|^Alt\+(Shift\+)?(F4|Tab|Escape|Space)$|^Ctrl\+Alt\+Delete$/.test(acc)) {
+          toast(`${prettyKey(acc)} wird von Windows oder anderen Programmen gebraucht. Bitte z. B. Strg + Alt + Buchstabe nehmen.`, true);
+          return;
+        }
         try {
           await invoke('set_shortcut', { accelerator: acc });
           settings.shortcut = acc; saveSettings('shortcut');
@@ -690,11 +747,13 @@ function bind(tab) {
         finish(settings.shortcut);
       };
       const finish = (acc) => {
-        recording = false; kbd.classList.remove('rec'); kbd.textContent = prettyKey(acc);
+        recording = false; stopRec = null; kbd.classList.remove('rec'); kbd.textContent = prettyKey(acc);
         window.removeEventListener('keydown', handler, true);
       };
+      stopRec = () => finish(settings.shortcut);
       window.addEventListener('keydown', handler, true);
     };
+    kbd.onblur = () => stopRec?.();
   }
 
   if (tab === 'widgets') {
@@ -704,6 +763,8 @@ function bind(tab) {
       const j = i + d; if (j < 0 || j >= settings.layout.length) return;
       [settings.layout[i], settings.layout[j]] = [settings.layout[j], settings.layout[i]];
       changed('layout'); show('widgets');
+      // Fokus wandert mit dem verschobenen Widget
+      content.querySelector(`[data-${d < 0 ? 'up' : 'down'}="${j}"]`)?.focus({ preventScroll: true });
     };
     $$('[data-up]').forEach((el) => (el.onclick = () => move(+el.dataset.up, -1)));
     $$('[data-down]').forEach((el) => (el.onclick = () => move(+el.dataset.down, 1)));
@@ -712,18 +773,31 @@ function bind(tab) {
   if (tab === 'profiles') {
     $$('[data-pf]').forEach((el) => (el.onchange = () => {
       const p = settings.profiles[+el.dataset.pi];
+      const old = p.name;
       p[el.dataset.pf] = el.dataset.pf === 'name' ? el.value.trim() || 'Profil' : el.value;
+      // Game-Modus merkt sich das Profil per Name: Umbenennen mitziehen
+      if (el.dataset.pf === 'name' && settings.gamemode.profile === old) { settings.gamemode.profile = p.name; saveSettings('gamemode'); }
       changed('profiles');
     }));
     $$('[data-pdel]').forEach((el) => (el.onclick = () => {
       if (settings.profiles.length < 2) return;
-      settings.profiles.splice(+el.dataset.pdel, 1); changed('profiles'); show('profiles');
+      const [gone] = settings.profiles.splice(+el.dataset.pdel, 1);
+      if (settings.gamemode.profile === gone.name) { settings.gamemode.profile = ''; saveSettings('gamemode'); }
+      changed('profiles'); show('profiles');
     }));
     const add = (src) => {
-      const name = $('#profNew').value.trim() || (src ? src.name + ' (Kopie)' : '');
+      // Kopie: „(Kopie)“ muss in die 20 Zeichen passen und der Name eindeutig sein (Game-Modus und Jarvis wählen per Name)
+      const taken = (n) => settings.profiles.some((p) => p.name.toLowerCase() === n.toLowerCase());
+      const copyName = (base) => {
+        for (let k = 1; ; k++) {
+          const suf = k === 1 ? ' (Kopie)' : ` (Kopie ${k})`, n = base.slice(0, 20 - suf.length).trim() + suf;
+          if (!taken(n)) return n;
+        }
+      };
+      const name = $('#profNew').value.trim().slice(0, 20).trim() || (src ? copyName(src.name) : '');
       if (!name) return toast('Bitte einen Namen eingeben', true);
       const layout = src ? structuredClone(src.layout) : Object.keys(WIDGETS).map((id) => ({ id, size: 'm', on: ['clock', 'weather'].includes(id) }));
-      settings.profiles.push({ id: 'p' + uid(), name: name.slice(0, 20), icon: 'star', from: '', layout });
+      settings.profiles.push({ id: 'p' + uid(), name, icon: 'star', from: '', layout });
       changed('profiles'); show('profiles'); toast('Profil angelegt: ' + name);
     };
     $('#profAdd').onclick = () => add(null);
@@ -736,9 +810,11 @@ function bind(tab) {
     const save = (reload = true) => { saveSettings('valorant'); if (reload) loadValorant(); };
     $$('[data-vf]').forEach((el) => (el.onchange = () => { v.accounts[+el.dataset.vi][el.dataset.vf] = el.value.trim(); save(); }));
     $$('[data-vact]').forEach((el) => (el.onclick = () => { v.active = +el.dataset.vact; save(); show('valorant'); }));
-    $$('[data-vtr]').forEach((el) => (el.onclick = () => invoke('launch', { target: trackerUrl(v.accounts[+el.dataset.vtr].riotId), args: '' })));
+    $$('[data-vtr]').forEach((el) => (el.onclick = () => invoke('launch', { target: trackerUrl(v.accounts[+el.dataset.vtr].riotId), args: '' }).catch((e) => toast(String(e?.message || e), true))));
     $$('[data-vdel]').forEach((el) => (el.onclick = () => {
-      v.accounts.splice(+el.dataset.vdel, 1);
+      const i = +el.dataset.vdel;
+      v.accounts.splice(i, 1);
+      if (i < v.active) v.active--; // angezeigter Account bleibt derselbe
       if (v.active >= v.accounts.length) v.active = Math.max(0, v.accounts.length - 1);
       save(); show('valorant');
     }));
@@ -763,7 +839,7 @@ function bind(tab) {
   if (tab === 'jarvis') {
     const j = settings.jarvis;
     const saveJ = (restart) => { saveSettings('jarvis'); if (restart) JV.restartWake(); };
-    $$('[data-ms]').forEach((b) => (b.onclick = () => invoke('launch', { target: b.dataset.ms, args: '' })));
+    $$('[data-ms]').forEach((b) => (b.onclick = () => invoke('launch', { target: b.dataset.ms, args: '' }).catch((e) => toast(String(e?.message || e), true))));
     // Mikrofone
     const dev = $('#micDev'), vol = $('#micVol'), volTxt = $('#micVolTxt');
     const loadMics = async () => {
@@ -818,9 +894,10 @@ function bind(tab) {
     vs.onchange = () => { j.voice = vs.value; saveJ(); JV.speak(`Guten Tag${j.title ? ', ' + j.title : ''}. So klinge ich jetzt.`); };
     // KI-Sprachpaket und Stimmen
     const pack = $('#spPack'), vbox = $('#spVoices');
-    let dl = null;
+    let dl = speechDl;
     const mb = (b) => (b / 1e6).toFixed(0) + ' MB';
     const renderPack = () => {
+      dl = speechDl;
       const e = JV.eng;
       if (!e.engine) { pack.innerHTML = `<div class="help warn" style="margin:0"><b>Sprach-Engine nicht verfügbar:</b> ${esc(e.error || 'unbekannt')}. Bitte das Programm neu installieren.</div>`; }
       else if (dl?.what === 'asr') { pack.innerHTML = `<div class="sp-row"><div class="txt"><b>Wird geladen … ${mb(dl.done)} von ${mb(dl.total)}</b><div class="sp-bar"><i style="width:${dl.total ? (dl.done / dl.total) * 100 : 0}%"></i></div></div><button class="btn small" id="spCancel">Abbrechen</button></div>`; }
@@ -847,8 +924,9 @@ function bind(tab) {
       vbox.querySelectorAll('[data-vdl]').forEach((b) => (b.onclick = async () => { await invoke('speech_delete', { what: 'voice:' + b.dataset.vdl }); if (j.voice === 'piper:' + b.dataset.vdl) { j.voice = ''; saveJ(); } await JV.refreshEngine(); renderPack(); }));
     };
     const get = async (what) => {
+      if (speechDl) return; // immer nur ein Download
       let next = null;
-      dl = { what, done: 0, total: 0 }; renderPack();
+      speechDl = { what, done: 0, total: 0 }; window.dispatchEvent(new Event('speech-dl'));
       try {
         await invoke('speech_download', { what });
         await JV.refreshEngine();
@@ -859,14 +937,14 @@ function bind(tab) {
         if (what.startsWith('voice:')) JV.speak(`Hallo${j.title ? ', ' + j.title : ''}. So klinge ich.`, what.slice(6));
       } catch (e) {
         if (!String(e).includes('CANCELLED')) toast('Download fehlgeschlagen: ' + e, true);
-      } finally { dl = null; if (content.contains(pack)) renderPack(); }
+      } finally { speechDl = null; window.dispatchEvent(new Event('speech-dl')); }
       if (next) get(next);
     };
     if (!window.__spDlListen) {
       window.__spDlListen = true;
       listen('speech-dl', (ev) => { window.__spDl = ev.payload; window.dispatchEvent(new Event('speech-dl')); });
     }
-    const onDl = () => { if (!content.contains(pack)) return window.removeEventListener('speech-dl', onDl); if (dl && window.__spDl?.what === dl.what) { dl = { ...window.__spDl }; renderPack(); } };
+    const onDl = () => { if (!content.contains(pack)) return window.removeEventListener('speech-dl', onDl); if (speechDl && window.__spDl?.what === speechDl.what) speechDl = { ...window.__spDl }; renderPack(); };
     window.addEventListener('speech-dl', onDl);
     $('#spDiag').onclick = async () => {
       const t = await invoke('speech_diagnose').catch((e) => 'Fehler: ' + e);
@@ -1032,8 +1110,26 @@ function bind(tab) {
 
   if (tab === 'games') {
     $('#logoReset').onclick = async () => { await resetLogos(); toast('Logos werden neu geladen'); };
+    const was = {}; // Steam-Daten vor dem ersten Tippen im Ziel-Feld (Tippfehler korrigiert: alles wiederherstellen)
     $$('[data-g]').forEach((el) => (el.oninput = () => {
-      settings.games[+el.dataset.g][el.dataset.f] = el.value;
+      const i = +el.dataset.g, g = settings.games[i];
+      g[el.dataset.f] = el.value;
+      // Ziel auf ein anderes Spiel geändert: Steam-ID und Bild des alten Spiels nicht weiter verwenden,
+      // bei automatisch importierten Spielen auch nicht dessen .exe
+      if (el.dataset.f === 'target' && (g.steam || was[i])) {
+        const w = (was[i] ??= { steam: g.steam, image: g.image, process: g.process });
+        const pf = $(`[data-g="${i}"][data-f="process"]`);
+        if (el.value.trim() === `steam://rungameid/${w.steam}`) {
+          if (!g.steam) {
+            g.steam = w.steam; g.image ||= w.image;
+            if (g.auto && !g.process) { g.process = w.process; if (pf) pf.value = w.process || ''; }
+          }
+        } else if (g.steam) {
+          if (String(g.image || '').includes(`/apps/${g.steam}/`)) g.image = '';
+          if (g.auto) { g.process = ''; if (pf) pf.value = ''; }
+          delete g.steam;
+        }
+      }
       saveSettings('games'); window.dispatchEvent(new Event('games-changed'));
     }));
     $$('[data-gdel]').forEach((el) => (el.onclick = () => {
@@ -1057,7 +1153,7 @@ function bind(tab) {
     const uh = $('#steamUnhide');
     if (uh) uh.onclick = () => { settings.steam.hidden = []; saveSettings('steam'); $('#steamNow').click(); };
     $('#addEmpty').onclick = () => {
-      settings.games.push({ id: uid(), name: 'Neues Spiel', icon: '🎮', color: '#6366f1', target: '', args: '' });
+      settings.games.push({ id: uid(), name: 'Neues Spiel', icon: '🎮', color: '#6366f1', target: '', args: '', process: '' });
       saveSettings('games'); window.dispatchEvent(new Event('games-changed')); show('games');
     };
   }
@@ -1067,7 +1163,7 @@ function bind(tab) {
     $$('[data-icsdel]').forEach((el) => (el.onclick = () => { settings.icsUrls.splice(+el.dataset.icsdel, 1); saveSettings('ics'); loadIcs(); show('calendar'); }));
     $('#icsAdd').onclick = () => {
       const v = $('#icsNew').value.trim(); if (!v) return;
-      settings.icsUrls.push(v); saveSettings('ics'); loadIcs().then(() => toast('Kalender geladen')); show('calendar');
+      settings.icsUrls.push(v); saveSettings('ics'); loadIcs().then((bad) => (bad.includes(v) ? toast('Kalender konnte nicht geladen werden. Bitte die „Privatadresse im iCal-Format“ verwenden.', true) : toast('Kalender geladen'))); show('calendar');
     };
   }
 
@@ -1160,7 +1256,7 @@ function bind(tab) {
       a.click(); toast('Design-Datei im Downloads-Ordner gespeichert');
     };
     const applyCode = (code) => {
-      try { const d = parseDesign(code); applyDesign(d); toast('Design übernommen'); setTimeout(() => location.reload(), 600); }
+      try { const d = parseDesign(code); applyDesign(d, { background: Object.keys(BACKGROUNDS), effect: Object.keys(EFFECTS), theme: Object.keys(THEMES), shell: Object.keys(SHELLS) }); toast('Design übernommen'); setTimeout(() => location.reload(), 600); }
       catch (e) { toast('Code ungültig: ' + e.message, true); }
     };
     $('#dsApply').onclick = () => applyCode($('#dsCode').value);
@@ -1176,13 +1272,13 @@ function bind(tab) {
       el.querySelectorAll('[data-bk]').forEach((b) => {
         b.onclick = async () => {
           if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Sicher? Nochmal klicken'; return; }
-          try { importAll(await invoke('backup_read', { path: list[+b.dataset.bk].path })); } catch (e) { toast('Wiederherstellen fehlgeschlagen: ' + e, true); }
+          try { importAll(await invoke('backup_read', { path: list[+b.dataset.bk].path })); } catch (e) { toast('Wiederherstellen fehlgeschlagen: ' + (e?.message || e), true); }
         };
       });
     };
     if (isApp) drawBk();
     $('#bkNow').onclick = async () => {
-      try { const p = await FX.backupNow(false); toast('Gesichert: ' + p); drawBk(); } catch (e) { toast('Sicherung fehlgeschlagen: ' + e, true); }
+      try { const p = await FX.backupNow(false); toast('Gesichert: ' + p); const l = $('#bkLast'); if (l) l.textContent = bkLastText(); drawBk(); } catch (e) { toast('Sicherung fehlgeschlagen: ' + e, true); }
     };
     $('#bkOpen').onclick = async () => { const d = await bkDir(); invoke('open_folder', { path: d }).catch(() => toast('Ordner gibt es noch nicht. Erst einmal sichern.', true)); };
     $('#exp').onclick = () => {
@@ -1194,7 +1290,7 @@ function bind(tab) {
     };
     $('#imp').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      try { importAll(await f.text()); } catch { toast('Datei konnte nicht gelesen werden', true); }
+      try { importAll(await f.text()); } catch (err) { toast(err instanceof SyntaxError ? 'Datei konnte nicht gelesen werden' : err.message, true); }
     };
     const rs = $('#reset');
     rs.onclick = () => {
@@ -1260,5 +1356,5 @@ function bind(tab) {
 }
 
 export function prettyKey(acc) {
-  return (acc || '').split('+').map((k) => ({ Ctrl: 'Strg', Shift: 'Umschalt', Super: 'Win', Alt: 'Alt' }[k] || k)).join(' + ');
+  return (acc || '').split('+').map((k) => ({ Ctrl: 'Strg', Shift: 'Umschalt', Super: 'Win', Alt: 'Alt', Equal: 'Plus', Minus: '-', Comma: ',', Period: '.' }[k] || k)).join(' + ');
 }

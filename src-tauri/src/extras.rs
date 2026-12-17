@@ -43,13 +43,91 @@ impl NetMonitor {
     }
 }
 
-/// Misst die Antwortzeit zu einem Server (Verbindungsaufbau, wie ein Ping).
+/// Misst die Antwortzeit zu einem Server. Zuerst ein echter Ping (ICMP): Router, Spiele-Server und
+/// LAN-PCs antworten darauf auch ohne offenen Port 443. Antwortet das Ziel nicht auf Pings (Firewall)
+/// oder wurde ein Port angegeben, zaehlt der Verbindungsaufbau zu diesem Port.
 pub fn ping(host: &str) -> Option<f64> {
-    let target = if host.contains(':') { host.to_string() } else { format!("{host}:443") };
-    let addr = target.to_socket_addrs().ok()?.next()?;
+    let (addr, port_given) = ping_target(host)?;
+    if !port_given {
+        if let std::net::IpAddr::V4(ip) = addr.ip() {
+            if let Some(ms) = icmp_ping(ip) {
+                return Some(ms);
+            }
+        }
+    }
     let start = Instant::now();
     TcpStream::connect_timeout(&addr, Duration::from_millis(2500)).ok()?;
     Some(start.elapsed().as_secs_f64() * 1000.0)
+}
+
+#[cfg(windows)]
+fn icmp_ping(ip: std::net::Ipv4Addr) -> Option<f64> {
+    use windows::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY};
+    let data = [0x61u8; 32];
+    // Platz fuer eine Antwort samt Daten plus 8 Bytes (laut Doku von IcmpSendEcho)
+    let mut buf = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + data.len() + 8];
+    unsafe {
+        let h = IcmpCreateFile().ok()?;
+        let n = IcmpSendEcho(h, u32::from_ne_bytes(ip.octets()), data.as_ptr() as _, data.len() as u16, None, buf.as_mut_ptr() as _, buf.len() as u32, 1500);
+        let _ = IcmpCloseHandle(h);
+        if n == 0 {
+            return None;
+        }
+        let r = std::ptr::read_unaligned(buf.as_ptr() as *const ICMP_ECHO_REPLY);
+        // Status 0 = IP_SUCCESS (sonst z. B. "Ziel nicht erreichbar")
+        (r.Status == 0).then_some(r.RoundTripTime as f64)
+    }
+}
+#[cfg(not(windows))]
+fn icmp_ping(_ip: std::net::Ipv4Addr) -> Option<f64> {
+    None
+}
+
+/// Ziel mit Port: "1.1.1.1", "host", "host:80", "2606:4700::1111", "[2606:4700::1111]" oder "[::1]:80".
+/// Auch als Adresse eingetippt: "https://google.com", "google.com/" (http:// ohne Port nimmt Port 80).
+/// Ohne Port gilt 443; der zweite Wert sagt, ob ein Port angegeben war.
+fn ping_target(host: &str) -> Option<(std::net::SocketAddr, bool)> {
+    let mut host = host.trim();
+    let mut port = 443;
+    if let Some((scheme, rest)) = host.split_once("://") {
+        if scheme.eq_ignore_ascii_case("http") {
+            port = 80;
+        }
+        host = rest;
+    }
+    let host = host.split(['/', '?', '#']).next().unwrap_or("").trim();
+    if host.is_empty() {
+        return None;
+    }
+    if let Ok(ip) = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>() {
+        return Some((std::net::SocketAddr::new(ip, port), false));
+    }
+    let port_given = host.contains(':');
+    let target = if port_given { host.to_string() } else { format!("{host}:{port}") };
+    // IPv4 bevorzugen: dafuer gibt es den echten Ping
+    let addrs: Vec<_> = target.to_socket_addrs().ok()?.collect();
+    let addr = addrs.iter().find(|a| a.is_ipv4()).or(addrs.first()).copied()?;
+    Some((addr, port_given))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ping_target;
+
+    #[test]
+    fn ping_targets() {
+        let t = |h: &str| ping_target(h).map(|(a, p)| (a.to_string(), p));
+        assert_eq!(t("1.1.1.1").unwrap(), ("1.1.1.1:443".into(), false));
+        assert_eq!(t("2606:4700:4700::1111").unwrap().0, "[2606:4700:4700::1111]:443");
+        assert_eq!(t(" [2606:4700:4700::1111] ").unwrap().0, "[2606:4700:4700::1111]:443");
+        assert_eq!(t("[::1]:80").unwrap(), ("[::1]:80".into(), true));
+        assert_eq!(t("127.0.0.1:53").unwrap(), ("127.0.0.1:53".into(), true));
+        // Als Adresse eingetippt
+        assert_eq!(t("https://127.0.0.1/").unwrap(), ("127.0.0.1:443".into(), false));
+        assert_eq!(t("http://127.0.0.1").unwrap(), ("127.0.0.1:80".into(), false));
+        assert_eq!(t("localhost/").unwrap().1, false);
+        assert!(t("https://").is_none());
+    }
 }
 
 // ---------------------------------------------------------------- Temperaturen
@@ -104,10 +182,24 @@ fn nvidia() -> Option<(f32, String)> {
 
 // ---------------------------------------------------------------- Energie
 pub fn power(action: &str) -> Result<(), String> {
+    if action == "sleep" {
+        // Direkt aufrufen: ueber rundll32 kommen keine BOOLEAN-Werte an, und bei aktivem Ruhezustand
+        // wuerde Windows dann in den Ruhezustand (Hibernate) statt in den Energiesparmodus gehen.
+        // Eigener Thread, weil der Aufruf erst nach dem Aufwachen zurueckkehrt.
+        #[cfg(windows)]
+        {
+            std::thread::spawn(|| {
+                // SAFETY: einfacher Win32-Aufruf ohne Zeiger
+                let _ = unsafe { windows::Win32::System::Power::SetSuspendState(false, false, false) };
+            });
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        return Err("Nur unter Windows verfügbar".into());
+    }
     let (exe, args): (&str, Vec<&str>) = match action {
         "shutdown" => ("shutdown", vec!["/s", "/t", "0"]),
         "restart" => ("shutdown", vec!["/r", "/t", "0"]),
-        "sleep" => ("rundll32.exe", vec!["powrprof.dll,SetSuspendState", "0,1,0"]),
         "lock" => ("rundll32.exe", vec!["user32.dll,LockWorkStation"]),
         _ => return Err("Unbekannte Aktion".into()),
     };

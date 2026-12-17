@@ -151,7 +151,9 @@ export const birthdayText = (b) => {
 };
 export function birthdaysOn(day) {
   const k = dayKey(day).slice(5);
-  return settings.birthdays.filter((b) => b.date === k);
+  // 29.02.-Geburtstag: in Jahren ohne Schalttag am 28.02.
+  const leap = new Date(day.getFullYear(), 1, 29).getDate() === 29;
+  return settings.birthdays.filter((b) => b.date === k || (!leap && k === '02-28' && b.date === '02-29'));
 }
 
 // ---------------------------------------------------------------- Lernplaner

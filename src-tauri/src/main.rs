@@ -117,7 +117,14 @@ async fn fetch_text(
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         guard::public_url(&url)?;
-        let mut req = ureq::get(&url).header(
+        // Ohne Zeitlimit haengt eine Anfrage nach Standby/WLAN-Abbruch ewig (und mit ihr ein Hintergrund-Thread)
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(std::time::Duration::from_secs(15)))
+            .timeout_per_read(Some(std::time::Duration::from_secs(30)))
+            .timeout_global(Some(std::time::Duration::from_secs(60)))
+            .build()
+            .into();
+        let mut req = agent.get(&url).header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Homescreen/1.2",
         );
@@ -140,41 +147,89 @@ async fn fetch_text(
 
 /// Startet ein Spiel oder Programm. `target` darf ein Pfad zu einer .exe,
 /// eine Verknuepfung (.lnk/.url) oder ein Link wie steam://rungameid/730 sein.
+/// Nur http(s), steam://rungameid/<Nummer>, discord://, spotify: und eigene Bilder/Videos starten
+/// sofort; alles andere erst nach einmaliger Freigabe im Windows-Dialog (siehe guard.rs).
 #[tauri::command]
-fn launch(target: String, args: Option<String>) -> Result<(), String> {
-    let target = target.trim().trim_matches('"').to_string();
-    if target.is_empty() {
-        return Err("Kein Ziel angegeben".into());
+async fn launch(app: AppHandle, target: String, args: Option<String>) -> Result<(), String> {
+    let (target, args) = guard::normalize(&target, &args.unwrap_or_default());
+    match guard::classify(&target, &args) {
+        guard::Decision::Reject(why) => return Err(why),
+        guard::Decision::Allow => {}
+        guard::Decision::NeedsApproval => {
+            let file = app.path().app_data_dir().map_err(|e| e.to_string())?.join("launch-approvals.json");
+            let owner = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as isize);
+            let (t, a) = (target.clone(), args.clone());
+            // async-Befehl + spawn_blocking: MessageBoxW blockiert bis zur Antwort. Im Hintergrund-Thread
+            // bleibt die Oberflaeche lebendig, das Besitzer-HWND haelt den Dialog trotzdem modal.
+            tauri::async_runtime::spawn_blocking(move || {
+                guard::GUARD.ensure_approved(&file, &t, &a, || {
+                    // Fenster vorher zeigen (es kann z. B. waehrend eines Spiels versteckt sein),
+                    // sonst landet der Dialog unsichtbar hinter dem Spiel.
+                    show_main(&app);
+                    guard::ask(owner, &t, &a)
+                })
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+        }
     }
-    let args = args.unwrap_or_default();
     // Links wie steam://..., spotify: oder https://... (aber nicht C:\...)
-    let is_url = target
-        .split_once(':')
-        .map(|(scheme, _)| {
-            scheme.len() > 1
-                && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-                && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-        })
-        .unwrap_or(false);
-    if target.starts_with("\\\\") || target.starts_with("//") {
-        return Err("Programme aus Netzwerkordnern werden nicht gestartet".into());
-    }
-    if is_url {
-        guard::launch_scheme(target.split_once(':').map(|(s, _)| s).unwrap_or(""))?;
-    }
-    let is_exe = target.to_lowercase().ends_with(".exe");
+    let is_url = guard::is_url(&target);
+    let is_exe = !is_url && target.to_lowercase().ends_with(".exe");
     if is_exe {
         let path = std::path::Path::new(&target);
         let mut cmd = std::process::Command::new(path);
         cmd.args(split_args(&args));
-        if let Some(dir) = path.parent() {
+        // Bei "rundll32.exe" ist parent() leer: dann kein Arbeitsordner (sonst os error 123)
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             cmd.current_dir(dir);
         }
-        cmd.spawn().map(|_| ()).map_err(|e| format!("Start fehlgeschlagen: {e}"))
+        match cmd.spawn() {
+            Ok(_) => Ok(()),
+            // Spiele mit Administrator-Manifest: CreateProcess kann nicht erhoehen (Fehler 740).
+            // ShellExecute zeigt wie ein Doppelklick im Explorer die UAC-Abfrage.
+            #[cfg(windows)]
+            Err(e) if e.raw_os_error() == Some(740) => {
+                let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).map(|d| d.to_path_buf());
+                let (t, a) = (target.clone(), args.clone());
+                tauri::async_runtime::spawn_blocking(move || shell_run(&t, &a, dir.as_deref()))
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            Err(e) => Err(format!("Start fehlgeschlagen: {e}")),
+        }
     } else if is_url {
         tauri_plugin_opener::open_url(&target, None::<&str>).map_err(|e| e.to_string())
     } else {
+        // Verknuepfung oder .bat mit Startoptionen: ueber die Windows-Shell, die gibt die Parameter weiter
+        // (open_path kennt keine Parameter)
+        #[cfg(windows)]
+        if !args.is_empty() {
+            let dir = std::path::Path::new(&target).parent().filter(|d| !d.as_os_str().is_empty()).map(|d| d.to_path_buf());
+            let (t, a) = (target.clone(), args.clone());
+            return tauri::async_runtime::spawn_blocking(move || shell_run(&t, &a, dir.as_deref()))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         tauri_plugin_opener::open_path(&target, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
+/// Startet ein Ziel ueber die Windows-Shell (mit UAC-Abfrage, wenn das Programm Adminrechte verlangt).
+#[cfg(windows)]
+fn shell_run(file: &str, args: &str, dir: Option<&std::path::Path>) -> Result<(), String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let dir = dir.map(|d| HSTRING::from(d.as_os_str()));
+    let dir_ptr = dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
+    // SAFETY: alle Zeichenketten leben bis zum Ende des Aufrufs
+    let r = unsafe { ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(file), &HSTRING::from(args), dir_ptr, SW_SHOWNORMAL) };
+    // Rueckgabe > 32 heisst Erfolg; 5 = Zugriff verweigert (UAC mit "Nein" beantwortet)
+    match r.0 as isize {
+        n if n > 32 => Ok(()),
+        5 => Err("Start abgebrochen: Administratorrechte wurden nicht erteilt".into()),
+        n => Err(format!("Start fehlgeschlagen (Fehler {n})")),
     }
 }
 
@@ -446,6 +501,12 @@ async fn speech_listen(timeout_ms: u64, hotwords: Option<String>) -> Result<Stri
         .await
         .map_err(|e| e.to_string())?
 }
+/// Jarvis-Fenster geschlossen: wartendes Zuhoeren (lokal oder Windows-Erkennung) sofort beenden
+#[tauri::command]
+fn speech_listen_cancel() {
+    speech::cancel_command();
+    more::listen_cancel();
+}
 #[tauri::command]
 async fn speech_say(text: String, voice: String, speed: f32) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || speech::say(&text, &voice, speed)).await.map_err(|e| e.to_string())?
@@ -470,16 +531,24 @@ async fn speech_tts(text: String, voice: String, speed: f32) -> Result<tauri::ip
 
 /// Zeigt eine Datei im Explorer an (markiert).
 #[tauri::command]
-fn reveal_file(path: String) -> Result<(), String> {
-    guard::local_path(&path)?;
+async fn reveal_file(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || reveal_file_sync(path)).await.map_err(|e| e.to_string())?
+}
+fn reveal_file_sync(path: String) -> Result<(), String> {
+    guard::reveal_path(&path)?;
     if !std::path::Path::new(&path).is_file() {
         return Err("Datei gibt es nicht".into());
     }
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{path}"))
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let mut cmd = std::process::Command::new("explorer.exe");
+    // Pfad in Anfuehrungszeichen: explorer.exe trennt sonst an Kommas im Dateinamen
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("/select,\"{path}\""));
+    }
+    #[cfg(not(windows))]
+    cmd.arg(format!("/select,{path}"));
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Allgemeine Web-Anfrage (GET/POST/PUT) fuer Spotify. Gibt Statuscode und Text zurueck.
@@ -549,6 +618,7 @@ const OAUTH_PORTS: [u16; 3] = [8898, 8899, 8900];
 #[tauri::command]
 async fn oauth_wait(auth_url: String) -> Result<(String, u16), String> {
     use std::sync::atomic::Ordering;
+    guard::spotify_auth_url(&auth_url)?;
     let my = OAUTH_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::{Read, Write};
@@ -730,15 +800,20 @@ fn set_fullscreen(app: AppHandle, fullscreen: bool) {
             let _ = w.unmaximize();
             let _ = w.set_decorations(true);
             if let Ok(Some(m)) = w.current_monitor() {
+                // Arbeitsbereich (ohne Taskleiste) nutzen; die Titelleiste (ca. 32 px) kommt zur Innengroesse dazu
+                const TITLE: f64 = 32.0;
                 let sf = m.scale_factor();
-                let msize = m.size().to_logical::<f64>(sf);
-                let mpos = m.position().to_logical::<f64>(sf);
-                let width = (msize.width * 0.75).max(1000.0);
-                let height = (msize.height * 0.8).max(640.0);
+                let area = m.work_area();
+                let apos = area.position.to_logical::<f64>(sf);
+                let asize = area.size.to_logical::<f64>(sf);
+                let width = (asize.width * 0.75).max(1000.0).min(asize.width);
+                let height = (asize.height * 0.8).max(640.0).min((asize.height - TITLE).max(200.0));
+                // Kleine Bildschirme (z. B. 1366 x 768 bei 125 %): Mindestgroesse darf das Fenster nicht ueber den Rand druecken
+                let _ = w.set_min_size(Some(tauri::LogicalSize::new(width.min(1000.0), height.min(640.0))));
                 let _ = w.set_size(tauri::LogicalSize::new(width, height));
                 let _ = w.set_position(tauri::LogicalPosition::new(
-                    mpos.x + (msize.width - width) / 2.0,
-                    mpos.y + (msize.height - height) / 2.0,
+                    apos.x + ((asize.width - width) / 2.0).max(0.0),
+                    apos.y + ((asize.height - height - TITLE) / 2.0).max(0.0),
                 ));
             }
         }
@@ -785,21 +860,39 @@ async fn backup_save(dir: String, content: String, auto: bool, keep: usize) -> R
     }
     tauri::async_runtime::spawn_blocking(move || play::backup_save(&dir, &content, auto, keep)).await.map_err(|e| e.to_string())?
 }
+// Datei-Zugriffe im Hintergrund-Thread: ein schlafendes NAS oder eine reine Online-Datei in OneDrive
+// blockiert sonst die Ereignisschleife (Fenster "Keine Rückmeldung")
 #[tauri::command]
-fn backup_list(dir: String) -> Vec<play::BackupFile> {
-    play::backup_list(&dir)
+async fn backup_list(dir: String) -> Vec<play::BackupFile> {
+    tauri::async_runtime::spawn_blocking(move || play::backup_list(&dir)).await.unwrap_or_default()
 }
 #[tauri::command]
-fn backup_read(path: String) -> Result<String, String> {
-    play::backup_read(&path)
+async fn backup_read(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || play::backup_read(&path)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-fn open_folder(path: String) -> Result<(), String> {
-    guard::local_path(&path)?;
-    if !std::path::Path::new(&path).is_dir() {
-        return Err("Ordner gibt es nicht".into());
-    }
-    std::process::Command::new("explorer.exe").arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string())
+async fn open_folder(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        guard::local_path(&path)?;
+        let p = path.trim();
+        // Kein \ direkt vor dem schliessenden Anfuehrungszeichen (ausser beim Laufwerk C:\)
+        let p = if p.len() > 3 { p.trim_end_matches(['\\', '/']) } else { p };
+        if p.contains('"') || p.chars().any(char::is_control) || !std::path::Path::new(p).is_dir() {
+            return Err("Ordner gibt es nicht".into());
+        }
+        let mut cmd = std::process::Command::new("explorer.exe");
+        // Immer in Anfuehrungszeichen: explorer.exe trennt seine Befehlszeile auch an Kommas (D:\Backup,alt)
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.raw_arg(format!("\"{p}\""));
+        }
+        #[cfg(not(windows))]
+        cmd.arg(p);
+        cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Mini-Modus: schmale Leiste am oberen oder unteren Bildschirmrand, immer im Vordergrund.
@@ -828,7 +921,15 @@ fn mini_mode(app: AppHandle, on: bool, bottom: bool, height: f64) {
     } else {
         let _ = w.set_always_on_top(false);
         let _ = w.set_resizable(true);
-        let _ = w.set_min_size(Some(tauri::LogicalSize::new(1000.0, 640.0)));
+        // Wie set_fullscreen: auf kleinen Arbeitsbereichen nicht groesser als der Bildschirm erzwingen
+        let (mw, mh) = match w.current_monitor() {
+            Ok(Some(m)) => {
+                let s = m.work_area().size.to_logical::<f64>(m.scale_factor());
+                (s.width.min(1000.0), (s.height - 32.0).clamp(200.0, 640.0))
+            }
+            _ => (1000.0, 640.0),
+        };
+        let _ = w.set_min_size(Some(tauri::LogicalSize::new(mw, mh)));
     }
 }
 
@@ -1054,6 +1155,7 @@ fn main() {
             speech_stop,
             speech_pause,
             speech_listen,
+            speech_listen_cancel,
             speech_tts,
             speech_say,
             speech_say_stop,

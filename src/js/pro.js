@@ -3,7 +3,7 @@
 // Geburtstag, Halloween), selbst gezeichnete Formen fuer die Spielkarten und das Spielejahr.
 // Alle Grafiken sind eigene SVG-Zeichnungen, keine fremden Bilder.
 import { settings, playtime } from './store.js';
-import { state, pad } from './data.js';
+import { state, pad, playEntries } from './data.js';
 import { isMyBirthday } from './friends.js';
 import { esc } from './widgets.js';
 
@@ -107,7 +107,7 @@ function wreath(lit) {
 /** Wochen-Spielzeit pro Spiel (fuer Adventskalender-Tuerchen) */
 function weekTop() {
   const sum = {};
-  for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; for (const [g, s] of Object.entries(playtime[k] || {})) sum[g] = (sum[g] || 0) + s; }
+  for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; for (const [g, s] of playEntries(playtime[k])) sum[g] = (sum[g] || 0) + s; }
   const best = Object.entries(sum).filter(([, v]) => v >= 60).sort((a, b) => b[1] - a[1])[0];
   if (!best) return null;
   const g = settings.games.find((x) => x.id === best[0]);
@@ -190,14 +190,14 @@ export function yearStats(y = new Date().getFullYear()) {
   for (const [day, games] of Object.entries(playtime)) {
     if (!day.startsWith(`${y}-`)) continue;
     let ds = 0;
-    for (const [g, s] of Object.entries(games || {})) { per[g] = (per[g] || 0) + s; total += s; ds += s; }
+    for (const [g, s] of playEntries(games)) { per[g] = (per[g] || 0) + s; total += s; ds += s; }
     if (!best || ds > best.s) best = { day, s: ds };
   }
   const name = (id) => settings.games.find((x) => x.id === id)?.name || null;
   const top = Object.entries(per).map(([id, s]) => ({ n: name(id), s })).filter((x) => x.n && x.s >= 60).sort((a, b) => b.s - a.s).slice(0, 4);
   const mk = `${y}-${pad(new Date().getMonth() + 1)}`;
   const month = {};
-  for (const [day, games] of Object.entries(playtime)) if (day.startsWith(mk)) for (const [g, s] of Object.entries(games || {})) month[g] = (month[g] || 0) + s;
+  for (const [day, games] of Object.entries(playtime)) if (day.startsWith(mk)) for (const [g, s] of playEntries(games)) month[g] = (month[g] || 0) + s;
   const mTop = Object.entries(month).filter(([, v]) => v >= 60).sort((a, b) => b[1] - a[1])[0];
   return { total, best, top, monthTop: mTop ? name(mTop[0]) : null };
 }

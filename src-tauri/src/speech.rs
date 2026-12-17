@@ -199,12 +199,36 @@ pub fn status() -> Status {
 
 // ---------------------------------------------------------------- Download
 static DL_CANCEL: AtomicBool = AtomicBool::new(false);
+// Immer nur ein Download gleichzeitig: zwei Threads auf derselben .part-Datei zerstoeren sie sonst,
+// und das gemeinsame DL_CANCEL wuerde beim zweiten Start zurueckgesetzt.
+static DL_ACTIVE: AtomicBool = AtomicBool::new(false);
+struct DlGuard;
+impl Drop for DlGuard {
+    fn drop(&mut self) {
+        DL_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
 pub fn download_cancel() {
     DL_CANCEL.store(true, Ordering::SeqCst);
 }
 
+/// Haengende Verbindung (Standby, WLAN weg): nach 30 s ohne Daten abbrechen. Sonst blockiert
+/// read() ewig, "Abbrechen" wirkt nie und DL_ACTIVE sperrt jeden neuen Download.
+fn dl_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
 /// what = "asr" oder "voice:<id>". `progress(done, total)` wird regelmaessig aufgerufen.
 pub fn download(what: &str, progress: impl Fn(u64, u64)) -> Result<(), String> {
+    if DL_ACTIVE.swap(true, Ordering::SeqCst) {
+        return Err("Es läuft schon ein Download. Bitte warten, bis er fertig ist.".into());
+    }
+    let _active = DlGuard;
     DL_CANCEL.store(false, Ordering::SeqCst);
     let (repo, dir, files): (String, PathBuf, Vec<(&str, u64, &str)>) = if what == "asr" {
         (ASR_REPO.into(), asr_dir()?, ASR_FILES.iter().map(|f| (f.name, f.size, f.sha256)).collect())
@@ -226,7 +250,7 @@ pub fn download(what: &str, progress: impl Fn(u64, u64)) -> Result<(), String> {
         }
         let url = format!("{HF}/{repo}/resolve/main/{name}");
         let part = dir.join(format!("{name}.part"));
-        let mut resp = ureq::get(&url).call().map_err(|e| format!("Download fehlgeschlagen: {e}"))?;
+        let mut resp = dl_agent().get(&url).call().map_err(|e| format!("Download fehlgeschlagen: {e}"))?;
         let mut reader = resp.body_mut().with_config().limit(2_000_000_000).reader();
         let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
         let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
@@ -273,16 +297,24 @@ pub fn download(what: &str, progress: impl Fn(u64, u64)) -> Result<(), String> {
 }
 
 pub fn delete(what: &str) -> Result<(), String> {
-    stop_listening();
     if what == "asr" {
-        *REC.lock().unwrap() = None;
+        // Nur die Spracherkennung braucht das Mikrofon; eine Stimme zu loeschen laesst das Aktivierungswort an
+        stop_listening();
+        // Erkenner wirklich freigeben (mehrere hundert MB), nicht nur vergessen
+        if let Some(r) = REC.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if let Ok(a) = api() {
+                unsafe { (a.SherpaOnnxDestroyOfflineRecognizer)(r.0) };
+            }
+        }
         let _ = std::fs::remove_dir_all(asr_dir()?);
     } else if let Some(id) = what.strip_prefix("voice:") {
         // Nur bekannte Stimmen: verhindert, dass ein Name wie "../.." fremde Ordner loescht
         let id = VOICES.iter().find(|v| v.id == id).ok_or("Unbekannte Stimme")?.id;
-        let mut t = TTS.lock().unwrap();
+        let mut t = TTS.lock().unwrap_or_else(|e| e.into_inner());
         if t.as_ref().map(|x| x.id == id).unwrap_or(false) {
-            *t = None;
+            if let (Some(old), Ok(a)) = (t.take(), api()) {
+                unsafe { (a.SherpaOnnxDestroyOfflineTts)(old.p) };
+            }
         }
         let _ = std::fs::remove_dir_all(voice_dir(id)?);
     }
@@ -553,19 +585,23 @@ pub fn match_wake(text: &str, wake: &str) -> Option<String> {
     if w.is_empty() {
         return None;
     }
+    // Woerter im Aktivierungswort ("Hey Mister Jarvis" = 3): so viele (plus eins fuer "Jar vis") zusammen pruefen
+    let wn = norm(wake).split_whitespace().count().max(1);
     let words: Vec<&str> = text.split_whitespace().collect();
+    let nw: Vec<String> = words.iter().map(|x| norm(x).split_whitespace().collect()).collect();
     let tol = if w.chars().count() <= 4 { 1 } else { 2 };
     let mut i = 0;
     while i < words.len() && i < 4 {
-        let n = norm(words[i]).split_whitespace().collect::<String>();
-        // auch zwei Woerter zusammen pruefen ("Jar vis")
-        let n2 = words.get(i + 1).map(|x| format!("{n}{}", norm(x).split_whitespace().collect::<String>()));
-        if lev(&n, &w) <= tol {
+        let n = &nw[i];
+        if lev(n, &w) <= tol {
             return Some(rest(&words[i + 1..]));
         }
-        if let Some(n2) = n2 {
-            if lev(&n2, &w) <= tol.min(1) {
-                return Some(rest(&words[i + 2..]));
+        // mehrere Woerter zusammen pruefen ("Jar vis", "Hey Mister Jarvis")
+        let mut joined = n.clone();
+        for k in 2..=(wn + 1).min(words.len() - i) {
+            joined.push_str(&nw[i + k - 1]);
+            if lev(&joined, &w) <= tol.min(1) {
+                return Some(rest(&words[i + k..]));
             }
         }
         if !FILLER.contains(&n.as_str()) && !n.is_empty() {
@@ -587,7 +623,12 @@ fn rest(words: &[&str]) -> String {
 // ---------------------------------------------------------------- Mikrofon + Satz-Erkennung (Hintergrund)
 static MIC_RUNNING: AtomicBool = AtomicBool::new(false);
 static MIC_GEN: AtomicU64 = AtomicU64::new(0);
+/// Generation des laufenden Mikrofon-Threads; zusammen mit MIC_RUNNING nur unter MIC_LOCK aendern.
+static MIC_OWNER: AtomicU64 = AtomicU64::new(0);
+static MIC_LOCK: Mutex<()> = Mutex::new(());
 static PAUSED: AtomicBool = AtomicBool::new(false);
+/// Wird bei jedem Zuruecksetzen der Satz-Erkennung hochgezaehlt: noch wartende alte Saetze verfallen
+static SEG_EPOCH: AtomicU64 = AtomicU64::new(0);
 static WAKE: Mutex<Option<WakeCfg>> = Mutex::new(None);
 static COMMAND: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
 static ON_ERROR: OnceLock<Box<dyn Fn(String) + Send + Sync>> = OnceLock::new();
@@ -630,6 +671,12 @@ pub fn stop_listening() {
     REC_USED.store(0, Ordering::SeqCst); // beim naechsten Pruefen entladen
 }
 
+/// Bricht ein wartendes listen_command ab (Jarvis-Fenster geschlossen). Das Aktivierungswort bleibt an.
+pub fn cancel_command() {
+    *COMMAND.lock().unwrap() = None;
+}
+static CMD_GEN: AtomicU64 = AtomicU64::new(0);
+
 /// Wartet auf den naechsten gesprochenen Satz (fuer Befehle ohne Aktivierungswort).
 pub fn listen_command(timeout: Duration, hotwords: &str) -> Result<String, String> {
     api()?;
@@ -637,12 +684,17 @@ pub fn listen_command(timeout: Duration, hotwords: &str) -> Result<String, Strin
         return Err("NO_MODEL".into());
     }
     let (tx, rx) = mpsc::channel();
+    let my = CMD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     *COMMAND.lock().unwrap() = Some(tx);
     HOTWORDS.lock().unwrap().clone_from(&hotwords.to_string());
     PAUSED.store(false, Ordering::SeqCst);
     ensure_mic();
+    // Nach cancel_command() ist der Sender weg: recv endet sofort mit leerem Text
     let r = rx.recv_timeout(timeout).unwrap_or_default();
-    *COMMAND.lock().unwrap() = None;
+    // Nur den eigenen Auftrag entfernen, nicht den eines inzwischen neu gestarteten Befehls
+    if CMD_GEN.load(Ordering::SeqCst) == my {
+        *COMMAND.lock().unwrap() = None;
+    }
     Ok(r)
 }
 static HOTWORDS: Mutex<String> = Mutex::new(String::new());
@@ -652,15 +704,30 @@ fn wanted() -> bool {
 }
 
 fn ensure_mic() {
-    if MIC_RUNNING.swap(true, Ordering::SeqCst) {
+    let _g = MIC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Laeuft schon ein Thread der aktuellen Generation, reicht der. Nach stop_listening() ist der alte
+    // Thread veraltet (er beendet sich gleich), dann sofort einen neuen starten statt nichts zu tun.
+    if MIC_RUNNING.load(Ordering::SeqCst) && MIC_OWNER.load(Ordering::SeqCst) == MIC_GEN.load(Ordering::SeqCst) {
         return;
     }
     let my = MIC_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    MIC_OWNER.store(my, Ordering::SeqCst);
+    MIC_RUNNING.store(true, Ordering::SeqCst);
     std::thread::spawn(move || {
         let r = mic_loop(my);
-        MIC_RUNNING.store(false, Ordering::SeqCst);
-        if let Err(e) = r {
-            report(e);
+        let current = {
+            let _g = MIC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let current = MIC_OWNER.load(Ordering::SeqCst) == my;
+            if current {
+                MIC_RUNNING.store(false, Ordering::SeqCst);
+            }
+            current
+        };
+        match r {
+            Err(e) => report(e),
+            // Beendet, weil kurz niemand zuhoeren wollte, aber inzwischen wieder jemand wartet
+            Ok(()) if current && wanted() => ensure_mic(),
+            Ok(()) => {}
         }
     });
 }
@@ -792,11 +859,24 @@ fn mic_loop(my: u64) -> Result<(), String> {
     }
     let mut seg = Segmenter::new()?;
     let alive = || MIC_GEN.load(Ordering::SeqCst) == my && wanted();
+    // Erkennen dauert viel laenger als der Puffer von Windows: in einem eigenen Thread, damit die Aufnahme
+    // weiterlaeuft und der Anfang des naechsten Satzes (oft das Aktivierungswort) nicht verloren geht.
+    // Saetze von vor einer Pause (Jarvis spricht, Aktivierungswort erkannt) werden verworfen (Epoche).
+    let (seg_tx, seg_rx) = mpsc::channel::<(u64, Vec<f32>)>();
+    let worker = std::thread::spawn(move || {
+        for (epoch, s) in seg_rx {
+            if SEG_EPOCH.load(Ordering::SeqCst) == epoch {
+                handle_segment(&s);
+            }
+        }
+    });
     let mut fails = 0;
     while alive() {
         let r: windows::core::Result<()> = (|| unsafe {
             let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let dev = en.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+            // Wechselt das Standard-Mikrofon (Einstellungen oder Windows), neu oeffnen
+            let dev_id = crate::voice::default_mic_id(&en);
             let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
             let fmt = WAVEFORMATEX {
                 wFormatTag: 3, // IEEE float
@@ -813,8 +893,15 @@ fn mic_loop(my: u64) -> Result<(), String> {
             client.Start()?;
             fails = 0;
             let mut was_paused = false;
+            let mut ticks = 0u32;
             while alive() {
                 std::thread::sleep(Duration::from_millis(30));
+                ticks = ticks.wrapping_add(1);
+                if ticks % 40 == 0 && crate::voice::default_mic_id(&en) != dev_id {
+                    seg.reset();
+                    SEG_EPOCH.fetch_add(1, Ordering::SeqCst);
+                    break;
+                }
                 loop {
                     let mut data = std::ptr::null_mut();
                     let mut frames = 0u32;
@@ -833,7 +920,7 @@ fn mic_loop(my: u64) -> Result<(), String> {
                         let owned: Vec<f32> = if s.is_empty() { vec![0.0; frames as usize] } else { s.to_vec() };
                         cap.ReleaseBuffer(frames)?;
                         for sentence in seg.push(&owned) {
-                            handle_segment(&sentence);
+                            let _ = seg_tx.send((SEG_EPOCH.load(Ordering::SeqCst), sentence));
                         }
                     } else {
                         cap.ReleaseBuffer(frames)?;
@@ -841,6 +928,7 @@ fn mic_loop(my: u64) -> Result<(), String> {
                     if paused != was_paused {
                         was_paused = paused;
                         seg.reset();
+                        SEG_EPOCH.fetch_add(1, Ordering::SeqCst);
                     }
                 }
             }
@@ -855,16 +943,25 @@ fn mic_loop(my: u64) -> Result<(), String> {
             std::thread::sleep(Duration::from_secs(if fails > 3 { 10 } else { 1 }));
         }
     }
+    drop(seg_tx);
+    let _ = worker.join();
     Ok(())
 }
 
 // ---------------------------------------------------------------- Abspielen (direkt ueber Windows, unabhaengig vom Browser-Teil)
 /// Erzeugt die Sprache und spielt sie ab. Kehrt zurueck, wenn fertig gesprochen.
 pub fn say(text: &str, voice: &str, speed: f32) -> Result<(), String> {
+    let gen = SAY_GEN.load(Ordering::SeqCst);
     let wav = speak(text, voice, speed)?;
+    // Waehrend die Sprache erzeugt wurde, hat jemand abgebrochen (X, Esc): nicht mehr abspielen
+    if SAY_GEN.load(Ordering::SeqCst) != gen {
+        return Ok(());
+    }
     play_wav(&wav);
     Ok(())
 }
+/// Wird bei jedem stop_say() hochgezaehlt, damit eine noch laufende Erzeugung nicht danach losspricht
+static SAY_GEN: AtomicU64 = AtomicU64::new(0);
 #[cfg(windows)]
 fn play_wav(w: &[u8]) {
     use windows::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
@@ -875,9 +972,25 @@ fn play_wav(w: &[u8]) {
 #[cfg(not(windows))]
 fn play_wav(_w: &[u8]) {}
 pub fn stop_say() {
+    SAY_GEN.fetch_add(1, Ordering::SeqCst);
     #[cfg(windows)]
     unsafe {
         use windows::Win32::Media::Audio::{PlaySoundW, SND_PURGE};
         let _ = PlaySoundW(windows::core::PCWSTR::null(), None, SND_PURGE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::match_wake;
+
+    #[test]
+    fn wake_word_with_several_words() {
+        assert_eq!(match_wake("Hey Jarvis öffne Steam", "Hey Jarvis").as_deref(), Some("öffne Steam"));
+        assert_eq!(match_wake("Jar vis öffne Steam", "Jarvis").as_deref(), Some("öffne Steam"));
+        assert_eq!(match_wake("Hey Mister Jarvis öffne Steam", "Hey Mister Jarvis").as_deref(), Some("öffne Steam"));
+        assert_eq!(match_wake("Okay Mister Jarvis öffne Steam", "Okay Mister Jarvis").as_deref(), Some("öffne Steam"));
+        assert_eq!(match_wake("Mister Jarvis", "Hey Mister Jarvis"), None);
+        assert_eq!(match_wake("öffne Steam", "Jarvis"), None);
     }
 }

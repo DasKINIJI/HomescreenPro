@@ -43,6 +43,20 @@ pub fn mic_level() -> f32 {
     f32::from_bits(LEVEL.load(Ordering::SeqCst))
 }
 
+/// Kennung des aktuellen Standard-Mikrofons (um einen Geraetewechsel zu bemerken).
+#[cfg(windows)]
+pub(crate) fn default_mic_id(en: &windows::Win32::Media::Audio::IMMDeviceEnumerator) -> Option<String> {
+    use windows::Win32::Media::Audio::{eCapture, eConsole};
+    use windows::Win32::System::Com::CoTaskMemFree;
+    unsafe {
+        let dev = en.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?;
+        let p = dev.GetId().ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s
+    }
+}
+
 // ---------------------------------------------------------------- Aktivierungswort
 static WAKE_GEN: AtomicU64 = AtomicU64::new(0);
 static WAKE_PAUSED: AtomicBool = AtomicBool::new(false);
@@ -88,8 +102,22 @@ mod win {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return };
-            let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eConsole) else { return };
-            let Ok(meter) = dev.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) else { return };
+            let asked = || now_ms().saturating_sub(LEVEL_LAST_ASK.load(Ordering::SeqCst)) < 2000;
+            // Wird ein anderes Mikrofon zum Standard, misst die Anzeige ab dann das neue Geraet
+            while asked() {
+                let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eConsole) else { return };
+                let dev_id = super::default_mic_id(&en);
+                meter_device(&en, &dev, dev_id.as_deref(), &asked);
+            }
+        }
+    }
+
+    fn meter_device(en: &IMMDeviceEnumerator, dev: &IMMDevice, dev_id: Option<&str>, asked: &dyn Fn() -> bool) {
+        unsafe {
+            let Ok(meter) = dev.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) else {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                return;
+            };
             // Ein Aufnahme-Stream muss laufen, damit Windows den Pegel misst.
             let client = dev.Activate::<IAudioClient>(CLSCTX_ALL, None).ok();
             let mut cap: Option<IAudioCaptureClient> = None;
@@ -102,7 +130,12 @@ mod win {
                     CoTaskMemFree(Some(fmt as _));
                 }
             }
-            while now_ms().saturating_sub(LEVEL_LAST_ASK.load(Ordering::SeqCst)) < 2000 {
+            let mut ticks = 0u32;
+            while asked() {
+                ticks = ticks.wrapping_add(1);
+                if ticks % 20 == 0 && super::default_mic_id(en).as_deref() != dev_id {
+                    break;
+                }
                 if let Some(cc) = &cap {
                     // Puffer leeren (Daten werden verworfen, nichts wird gespeichert)
                     loop {

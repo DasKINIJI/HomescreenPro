@@ -1,12 +1,15 @@
 // Alle Widgets. Jedes Widget hat eine "mount"-Funktion, die seinen Inhalt in eine Karte zeichnet.
 import { icon } from './icons.js';
 import { tileArt } from './gameicons.js';
-import { invoke, isApp } from './api.js';
+import { invoke } from './api.js';
 import { settings, saveSettings, notes, saveNotes, events, saveEvents, uid } from './store.js';
 import { state, on, mediaControl, eventsOn, dayKey, pad } from './data.js';
-import { toast, openSettings } from './ui.js';
+import { toast, openSettings, launchFailed } from './ui.js';
+import { launchGame } from './layouts.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Erstes sichtbares Zeichen (Emoji mit Hautfarbe oder ZWJ bleiben ganz, statt halbe Surrogate)
+export const firstChar = (s) => { s = String(s ?? ''); return (Intl.Segmenter ? new Intl.Segmenter().segment(s)[Symbol.iterator]().next().value?.segment : Array.from(s)[0]) || ''; };
 const fmtTime = (sec) => { sec = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(sec / 60)}:${pad(sec % 60)}`; };
 const GB = (b) => (b / 1024 ** 3).toFixed(1);
 const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -107,7 +110,8 @@ export const WIDGET_IMPL = {
         dig.innerHTML = `${pad(n.getHours())}:${pad(n.getMinutes())}<small>:${pad(sec)}</small>`;
         date.textContent = n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
         const d = state.weather?.daily;
-        const doy = Math.floor((n - new Date(n.getFullYear(), 0, 0)) / 86400000);
+        // In UTC rechnen: in der Sommerzeit fehlt sonst eine Stunde, und zwischen 0 und 1 Uhr waere es ein Tag zu wenig
+        const doy = Math.round((Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) - Date.UTC(n.getFullYear(), 0, 0)) / 86400000);
         kv.innerHTML = `<div>Woche<b>KW ${isoWeek(n)}</b></div><div>Tag<b>${doy}</b></div>`
           + (d ? `<div>Aufgang<b>${d.sunrise[0].slice(11)}</b></div><div>Untergang<b>${d.sunset[0].slice(11)}</b></div>` : '');
       };
@@ -121,7 +125,7 @@ export const WIDGET_IMPL = {
     mount(body, head) {
       head.querySelector('.title').textContent = 'Musik';
       head.querySelector('.actions').innerHTML = `<button class="btn small" data-open title="Spotify öffnen">Spotify ${icon('external')}</button>`;
-      head.querySelector('[data-open]').onclick = () => invoke('launch', { target: 'spotify:', args: '' }).catch(() => toast('Spotify ist nicht installiert', true));
+      head.querySelector('[data-open]').onclick = () => invoke('launch', { target: 'spotify:', args: '' }).catch((e) => launchFailed('Spotify', e, 'Spotify ist nicht installiert'));
       let lastThumb;
       const draw = () => {
         const m = state.media;
@@ -301,7 +305,16 @@ export const WIDGET_IMPL = {
       const redraw = () => { if (!body.contains(document.activeElement) || document.activeElement.tagName === 'BUTTON') draw(); };
       window.addEventListener('events-changed', draw);
       const off = on('events', redraw);
-      const offDay = on('newday', draw);
+      // Neuer Tag (Homescreen laeuft ueber Mitternacht): war „heute“ gewaehlt, mit zum neuen Tag gehen,
+      // damit neue Termine nicht unter gestern landen. Ein bewusst gewaehlter anderer Tag oder Monat bleibt.
+      let today = dayKey(new Date());
+      const offDay = on('newday', () => {
+        const now = new Date();
+        if (dayKey(sel) === today) sel = now;
+        if (dayKey(view).slice(0, 7) === today.slice(0, 7)) { view = new Date(now); view.setDate(1); }
+        today = dayKey(now);
+        draw();
+      });
       body.focusDay = (d) => { sel = d; view = new Date(d); view.setDate(1); draw(); body.querySelector('input[name=title]').focus(); };
       return () => { off(); offDay(); window.removeEventListener('events-changed', draw); };
     },
@@ -325,17 +338,8 @@ export const WIDGET_IMPL = {
           ${list.length < settings.games.length ? `<button class="game add" data-more>${icon('gamepad')} Alle ${settings.games.length} Spiele</button>` : ''}
           <button class="game add" data-add>${icon('plus')} Spiel hinzufügen</button></div>
           <div class="drop-hint">Tipp: Ziehe eine Verknüpfung (vom Desktop) einfach hier auf das Fenster.</div>`;
-        body.querySelectorAll('[data-g]').forEach((b) => (b.onclick = async () => {
-          const g = settings.games.find((x) => x.id === b.dataset.g);
-          try {
-            await invoke('launch', { target: g.target, args: g.args || '' });
-            toast(`${g.name} wird gestartet …`);
-            // Homescreen ausblenden, damit er dem Spiel nicht im Weg ist
-            if (isApp) setTimeout(() => invoke('hide_window'), 800);
-          } catch (e) {
-            toast(`${g.name} konnte nicht gestartet werden. Pfad in den Einstellungen prüfen.`, true);
-          }
-        }));
+        // Start ueber launchGame (Schutz gegen Doppelstart, blendet den Homescreen danach aus)
+        body.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => launchGame(settings.games.find((x) => x.id === b.dataset.g))));
         body.querySelector('[data-add]').onclick = () => openSettings('games');
         const more = body.querySelector('[data-more]');
         if (more) more.onclick = () => window.dispatchEvent(new CustomEvent('show-page', { detail: 'games' }));
@@ -367,6 +371,8 @@ export const WIDGET_IMPL = {
         const ta = body.querySelector('textarea');
         let t;
         ta.oninput = () => {
+          // Wurde die Notiz woanders geloescht, waehrend sie hier offen war: wieder aufnehmen statt Text zu verlieren
+          if (!notes.includes(n)) notes.unshift(n);
           n.text = ta.value;
           n.title = (ta.value.split('\n')[0] || 'Notiz').replace(/^[#•\-\s]+/, '').slice(0, 30) || 'Notiz';
           n.updated = Date.now();
@@ -374,7 +380,8 @@ export const WIDGET_IMPL = {
           t = setTimeout(() => {
             saveNotes();
             const tab = body.querySelector(`[data-n="${n.id}"]`); if (tab) tab.textContent = n.title;
-            body.querySelector('.ts').textContent = new Date(n.updated).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+            // Inzwischen eine andere Notiz geoeffnet: deren Zeitstempel stehen lassen
+            if (cur === n.id) body.querySelector('.ts').textContent = new Date(n.updated).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
             window.dispatchEvent(new CustomEvent('notes-changed', { detail: body }));
           }, 400);
         };
@@ -382,12 +389,14 @@ export const WIDGET_IMPL = {
       head.querySelector('[data-new]').onclick = () => {
         const n = { id: uid(), title: 'Neue Notiz', text: '', updated: Date.now() };
         notes.unshift(n); cur = n.id; saveNotes(); draw(); body.querySelector('textarea').focus();
+        window.dispatchEvent(new CustomEvent('notes-changed', { detail: body }));
       };
       head.querySelector('[data-del]').onclick = () => {
         const i = notes.findIndex((x) => x.id === cur);
         const n = notes[i];
-        if (n && (!n.text.trim() || confirmInline(head.querySelector('[data-del]')))) {
+        if (n && (!n.text.trim() || confirmInline(head.querySelector('[data-del]'), n.id))) {
           notes.splice(i, 1); saveNotes(); draw();
+          window.dispatchEvent(new CustomEvent('notes-changed', { detail: body }));
         }
       };
       draw();
@@ -402,7 +411,7 @@ export const WIDGET_IMPL = {
     mount(body, head) {
       head.querySelector('.title').textContent = 'Discord';
       head.querySelector('.actions').innerHTML = `<button class="btn small" data-open>Öffnen ${icon('external')}</button>`;
-      head.querySelector('[data-open]').onclick = () => invoke('launch', { target: 'discord://', args: '' }).catch(() => toast('Discord ist nicht installiert', true));
+      head.querySelector('[data-open]').onclick = () => invoke('launch', { target: 'discord://', args: '' }).catch((e) => launchFailed('Discord', e, 'Discord ist nicht installiert'));
       const draw = () => {
         const d = state.discord;
         const srv = d.server;
@@ -411,7 +420,7 @@ export const WIDGET_IMPL = {
           const list = (srv.members || []).slice(0, 40);
           members = `<div class="members">${list.map((m, i) => `
             <div class="member"><span class="n">${i + 1}</span>
-              <div class="avatar">${m.avatar_url ? `<img src="${esc(m.avatar_url)}" alt="">` : esc((m.username || '?')[0].toUpperCase())}<span class="dot ${m.status === 'online' ? 'on' : m.status === 'idle' ? 'idle' : 'dnd'}"></span></div>
+              <div class="avatar">${m.avatar_url ? `<img src="${esc(m.avatar_url)}" alt="">` : esc(firstChar(m.username || '?').toUpperCase())}<span class="dot ${m.status === 'online' ? 'on' : m.status === 'idle' ? 'idle' : 'dnd'}"></span></div>
               <span>${esc(m.username)}</span>${m.game?.name ? `<span class="game-name">${icon('gamepad')} ${esc(m.game.name)}</span>` : ''}</div>`).join('') || '<div class="empty">Gerade niemand online</div>'}</div>`;
         }
         body.innerHTML = `
@@ -428,11 +437,14 @@ export const WIDGET_IMPL = {
   },
 };
 
-function confirmInline(btn) {
-  if (btn.dataset.armed) return true;
-  btn.dataset.armed = '1';
+// Zweiter Klick bestaetigt, aber nur fuer dasselbe Ziel (key): erst Notiz B scharf machen, dann zu A
+// wechseln und einmal klicken loescht A nicht
+function confirmInline(btn, key = '1') {
+  if (btn.dataset.armed === key) return true;
+  btn.dataset.armed = key;
   btn.style.color = 'var(--bad)';
   toast('Nochmal klicken zum Löschen');
-  setTimeout(() => { delete btn.dataset.armed; btn.style.color = ''; }, 2500);
+  clearTimeout(btn._armT);
+  btn._armT = setTimeout(() => { delete btn.dataset.armed; btn.style.color = ''; }, 2500);
   return false;
 }

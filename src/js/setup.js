@@ -7,7 +7,7 @@ import { searchCity, loadWeather, refreshDiscord, emit } from './data.js';
 import { syncSteam } from './data2.js';
 import { ACCENTS, shellPrev } from './settings.js';
 import { SHELLS } from './layouts.js';
-import { toast } from './ui.js';
+import { toast, syncInert } from './ui.js';
 import { restartWake } from './jarvis.js';
 import { esc } from './widgets.js';
 
@@ -74,7 +74,7 @@ export function runSetup({ onDone = () => {} } = {}) {
   };
 
   const finish = () => {
-    el.remove();
+    el.remove(); syncInert();
     localStorage.setItem('homescreen.welcomed', '1');
     onDone();
     toast(settings.name ? `Fertig eingerichtet. Viel Spaß, ${settings.name}!` : 'Fertig eingerichtet.');
@@ -139,4 +139,5 @@ export function runSetup({ onDone = () => {} } = {}) {
 
   render();
   document.body.appendChild(el);
+  syncInert(); // App dahinter sperren: Tab bleibt im Assistenten
 }

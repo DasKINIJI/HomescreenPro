@@ -3,7 +3,7 @@
 // Vanguard-sicher: Spiele werden nur ueber die Prozessliste (Toolhelp-Snapshot) erkannt.
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, exportAll, uid } from './store.js';
-import { state, on, emit, dayKey, pad } from './data.js';
+import { state, on, emit, dayKey, pad, isLauncher } from './data.js';
 import { pauseEffects } from './effects.js';
 import { toast } from './ui.js';
 import { icon } from './icons.js';
@@ -21,8 +21,7 @@ export const currentGame = () => gaming;
 
 function runningGame() {
   // Launcher (Steam, Epic, Discord, Spotify) zaehlen nicht als Spiel
-  const skip = /^(steam|epic games|discord|spotify|battle\.net|ea app|ubisoft connect)$/i;
-  return settings.games.find((g) => state.running[g.id] && !skip.test(g.name.trim()));
+  return settings.games.find((g) => state.running[g.id] && !isLauncher(g));
 }
 
 async function checkGame() {
@@ -227,7 +226,9 @@ export async function discordAction(action) {
   if (!state.discord.running) return 'Discord läuft gerade nicht.';
   if (!combo) return 'Dafür ist noch kein Tastenkürzel eingerichtet.';
   try {
-    await invoke('send_keys', { combo });
+    // Die Tasten gehen ans Fenster vorne, oft Homescreen selbst: dessen Kuerzel solange nicht ausloesen (keysInjected)
+    state.keysBusy = true;
+    try { await invoke('send_keys', { combo }); } finally { state.keysBusy = false; state.keysAt = Date.now(); }
     return { mute: 'Mikrofon in Discord umgeschaltet.', deafen: 'Discord-Ton umgeschaltet.', leave: 'Sprachkanal verlassen.' }[action];
   } catch (e) {
     return 'Das kann ich leider nicht. ' + e;

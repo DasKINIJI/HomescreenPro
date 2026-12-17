@@ -64,6 +64,11 @@ mod audio {
             .unwrap_or_default()
     }
 
+    /// Name des Windows-Standardgeraets (damit "" und derselbe Name nicht doppelt abspielen)
+    pub fn default_name() -> Option<String> {
+        rodio::cpal::default_host().default_output_device()?.name().ok()
+    }
+
     fn device(name: &str) -> Option<rodio::cpal::Device> {
         let host = rodio::cpal::default_host();
         if name.is_empty() {
@@ -75,7 +80,7 @@ mod audio {
     pub fn play(path: std::path::PathBuf, dev: String, volume: f32) -> Result<(), String> {
         let d = device(&dev).ok_or_else(|| format!("Ausgabegerät „{dev}“ nicht gefunden"))?;
         // Datei vorab pruefen, damit Fehler sofort gemeldet werden
-        let bytes = std::fs::read(&path).map_err(|_| "Sound-Datei fehlt".to_string())?;
+        let bytes = std::fs::read(&path).map_err(|_| "Sound-Datei fehlt (nicht in Sicherungen enthalten). Bitte den Sound im Sound-Pad neu hinzufügen.".to_string())?;
         Decoder::new(std::io::Cursor::new(bytes.clone())).map_err(|_| "Sound-Datei kann nicht gelesen werden".to_string())?;
         std::thread::spawn(move || {
             let Ok((_stream, handle)) = OutputStream::try_from_device(&d) else { return };
@@ -101,6 +106,7 @@ mod audio {
 #[cfg(not(windows))]
 mod audio {
     pub fn devices() -> Vec<String> { Vec::new() }
+    pub fn default_name() -> Option<String> { None }
     pub fn play(_p: std::path::PathBuf, _d: String, _v: f32) -> Result<(), String> { Err("Nur unter Windows".into()) }
     pub fn stop() {}
 }
@@ -115,11 +121,14 @@ pub fn sound_play(file: &str, devices: &[String], volume: f32) -> Result<(), Str
     let mut first_err = None;
     let mut ok = false;
     let mut seen = Vec::new();
+    // "" (Standardgeraet) und der Name desselben Geraets sind dasselbe Ausgabegeraet: nur einmal abspielen
+    let default = if devices.iter().any(|d| d.is_empty()) { audio::default_name() } else { None };
     for d in devices {
-        if seen.contains(d) {
+        let key = if d.is_empty() { default.clone().unwrap_or_default() } else { d.clone() };
+        if seen.contains(&key) {
             continue;
         }
-        seen.push(d.clone());
+        seen.push(key);
         match audio::play(p.clone(), d.clone(), volume) {
             Ok(()) => ok = true,
             Err(e) => { first_err.get_or_insert(e); }
@@ -146,19 +155,30 @@ fn combo_parts(combo: &str) -> Vec<String> {
 #[cfg(windows)]
 pub fn send_keys(combo: &str) -> Result<(), String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    // Die Tasten landen im Fenster, das gerade vorne ist. Damit die Oberflaeche damit nichts
+    // fernsteuern kann: keine Win-Taste, Buchstaben/Ziffern nur mit Strg oder Alt (also kein
+    // Tippen), und nichts, solange ein Dialog vorne ist (sonst koennte z. B. "J" im
+    // Freigabe-Dialog auf "Ja" druecken).
+    if crate::guard::dialog_open() {
+        return Err("Gerade nicht möglich".into());
+    }
     let mut mods: Vec<u16> = Vec::new();
     let mut key: Option<u16> = None;
+    // Strg/Alt, die der Nutzer selbst angegeben hat (nicht die, die das Tastaturlayout fuer ein Sonderzeichen ergaenzt)
+    let mut ctrl_alt = false;
+    let mut typing = false;
     let add_mod = |m: u16, mods: &mut Vec<u16>| if !mods.contains(&m) { mods.push(m) };
     for part in combo_parts(combo) {
         let p = part.as_str();
         let num = p.strip_prefix("num").map(|r| r.trim().to_string());
         let vk: u16 = match p {
-            "strg" | "ctrl" | "control" => { add_mod(VK_CONTROL.0, &mut mods); continue; }
+            "strg" | "ctrl" | "control" => { ctrl_alt = true; add_mod(VK_CONTROL.0, &mut mods); continue; }
             "umschalt" | "shift" => { add_mod(VK_SHIFT.0, &mut mods); continue; }
-            "alt" => { add_mod(VK_MENU.0, &mut mods); continue; }
-            "altgr" => { add_mod(VK_CONTROL.0, &mut mods); add_mod(VK_MENU.0, &mut mods); continue; }
-            "win" => { add_mod(VK_LWIN.0, &mut mods); continue; }
-            s if s.len() == 1 && s.chars().next().unwrap().is_ascii_alphanumeric() => s.to_ascii_uppercase().as_bytes()[0] as u16,
+            "alt" => { ctrl_alt = true; add_mod(VK_MENU.0, &mut mods); continue; }
+            "altgr" => { ctrl_alt = true; add_mod(VK_CONTROL.0, &mut mods); add_mod(VK_MENU.0, &mut mods); continue; }
+            "win" => return Err("Die Win-Taste wird aus Sicherheitsgründen nicht gesendet".into()),
+            s if s.len() == 1 && s.chars().next().unwrap().is_ascii_alphanumeric() => { typing = true; s.to_ascii_uppercase().as_bytes()[0] as u16 }
             s if s.starts_with('f') && s.len() > 1 && s[1..].parse::<u16>().map(|n| (1..=24).contains(&n)).unwrap_or(false) => VK_F1.0 + s[1..].parse::<u16>().unwrap() - 1,
             "pause" => VK_PAUSE.0,
             "einfg" | "insert" => VK_INSERT.0,
@@ -167,8 +187,9 @@ pub fn send_keys(combo: &str) -> Result<(), String> {
             "ende" | "end" => VK_END.0,
             "bildauf" | "pageup" => VK_PRIOR.0,
             "bildab" | "pagedown" => VK_NEXT.0,
-            "leertaste" | "leer" | "space" => VK_SPACE.0,
-            "enter" | "eingabe" => VK_RETURN.0,
+            // Leertaste und Enter bestaetigen sonst Standard-Schaltflaechen im Vordergrund (Browser-, UWP-Dialoge, Explorer)
+            "leertaste" | "leer" | "space" => { typing = true; VK_SPACE.0 }
+            "enter" | "eingabe" => { typing = true; VK_RETURN.0 }
             "tab" => VK_TAB.0,
             "esc" => VK_ESCAPE.0,
             "rollen" | "scrolllock" => VK_SCROLL.0,
@@ -184,7 +205,7 @@ pub fn send_keys(combo: &str) -> Result<(), String> {
                 let n = num.unwrap();
                 match n.as_str() {
                     "/" => VK_DIVIDE.0, "*" => VK_MULTIPLY.0, "-" => VK_SUBTRACT.0, "+" => VK_ADD.0,
-                    "," | "." => VK_DECIMAL.0, "enter" => VK_RETURN.0,
+                    "," | "." => VK_DECIMAL.0, "enter" => { typing = true; VK_RETURN.0 }
                     d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => VK_NUMPAD0.0 + (d.as_bytes()[0] - b'0') as u16,
                     _ => return Err(format!("Unbekannte Taste: {part}")),
                 }
@@ -209,6 +230,15 @@ pub fn send_keys(combo: &str) -> Result<(), String> {
         key = Some(vk);
     }
     let key = key.ok_or("Keine Taste angegeben")?;
+    if typing && !ctrl_alt {
+        return Err("Buchstaben, Ziffern, Leertaste und Enter nur zusammen mit Strg oder Alt".into());
+    }
+    let mut class = [0u16; 16];
+    // SAFETY: GetForegroundWindow hat keine Vorbedingungen; der Puffer lebt bis zum Ende des Aufrufs.
+    let n = unsafe { GetClassNameW(GetForegroundWindow(), &mut class) };
+    if String::from_utf16_lossy(&class[..n.max(0) as usize]) == "#32770" {
+        return Err("Gerade nicht möglich: ein Dialogfenster ist vorne".into());
+    }
     let ev = |vk: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {

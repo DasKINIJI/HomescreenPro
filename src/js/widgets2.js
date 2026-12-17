@@ -2,8 +2,8 @@
 import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, todos, saveTodos, logTodo, playtime, alarms, saveAlarms, uid } from './store.js';
-import { state, on, loadLeague, loadStreams, pollAudio, dayKey, pad, profileUrl } from './data.js';
-import { toast, openSettings } from './ui.js';
+import { state, on, loadLeague, loadStreams, pollAudio, dayKey, pad, profileUrl, playEntries } from './data.js';
+import { toast, openSettings, syncInert, launchFailed } from './ui.js';
 import { esc } from './widgets.js';
 import { setFocus } from './focus.js';
 
@@ -52,45 +52,77 @@ function ring(title, text) {
   beep(4);
   if (isApp) invoke('show_window');
   const el = document.createElement('div');
-  el.className = 'alarm-pop';
+  el.className = 'alarm-pop ring-pop';
   el.innerHTML = `<div class="alarm-box">${icon('alarm')}<h2>${esc(title)}</h2><p>${esc(text)}</p><button class="btn primary">OK</button></div>`;
-  el.querySelector('button').onclick = () => el.remove();
+  // Esc schliesst die oberste Meldung; OK bekommt den Fokus (Enter/Leertaste)
+  const back = document.activeElement;
+  const onKey = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.alarm-pop')].pop() === el) { e.preventDefault(); e.stopPropagation(); close(); } };
+  const close = () => {
+    el.remove(); document.removeEventListener('keydown', onKey, true); syncInert();
+    if (back?.isConnected && back !== document.body && !back.closest('[inert]')) back.focus({ preventScroll: true });
+  };
+  el.querySelector('button').onclick = close;
+  document.addEventListener('keydown', onKey, true);
   document.body.appendChild(el);
+  syncInert(); // App dahinter sperren (Tab bleibt in der Meldung)
+  el.querySelector('button').focus();
 }
 
+// Fokus-Modus gehoert der Pomodoro-Runde nur, wenn sie ihn selbst eingeschaltet hat. Einen von Hand
+// (Fokus-Knopf, Lounge, Jarvis) eingeschalteten Fokus beendet sie nicht.
+let pomoFocus = false;
+on('focus', () => { if (!state.focus) pomoFocus = false; });
+function pomoFocusOn(min) { if (state.focus) return; pomoFocus = true; return setFocus(true, min); }
+function pomoFocusOff() { if (!pomoFocus) return; pomoFocus = false; return setFocus(false); }
+
 // Timer-Zustand lebt ausserhalb der Karte, damit er beim Umsortieren weiterlaeuft
-const timer = { mode: 'timer', end: 0, left: 0, running: false, total: 0, pomo: { phase: 'work', round: 1 } };
+// mode = angezeigte Ansicht, kind = was gerade zaehlt (Timer oder Pomodoro; die Wecker-Ansicht aendert es nicht)
+const timer = { mode: 'timer', kind: 'timer', end: 0, left: 0, running: false, total: 0, pomo: { phase: 'work', round: 1 } };
 const POMO = { work: 25 * 60, break: 5 * 60, long: 15 * 60 };
+let alarmCheck = Date.now() - 5000; // Zeitpunkt der letzten Wecker-Pruefung
 setInterval(() => {
   if (timer.running && Date.now() >= timer.end) {
     timer.running = false; timer.left = 0;
-    if (timer.mode === 'pomo') {
+    if (timer.kind === 'pomo') {
       const p = timer.pomo;
       if (p.phase === 'work') {
         p.phase = p.round % 4 === 0 ? 'long' : 'break';
-        setFocus(false);
+        pomoFocusOff();
         ring('Pause!', p.phase === 'long' ? '15 Minuten lange Pause.' : '5 Minuten Pause.');
       } else {
         p.phase = 'work'; p.round++;
-        if (settings.focus.withPomodoro) setFocus(true, 25);
+        if (settings.focus.withPomodoro) pomoFocusOn(25);
         ring('Weiter geht’s', `Fokus-Runde ${p.round} startet.`);
       }
       startTimer(POMO[p.phase]);
     } else ring('Zeit ist um!', 'Dein Timer ist abgelaufen.');
   }
-  // Wecker
-  const n = new Date(); const hm = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  // Wecker: alles, was seit der letzten Pruefung faellig wurde (Fenster ausgeblendet/gedrosselt, Standby,
+  // Seite hing kurz), klingelt nachtraeglich, hoechstens 1 Stunde spaet
+  const n = new Date();
   for (const a of alarms) {
-    if (a.on && a.time === hm && a.last !== dayKey(n) && n.getSeconds() < 5) {
+    const [h, m] = String(a.time).split(':').map(Number);
+    const at = new Date(n.getFullYear(), n.getMonth(), n.getDate(), h, m).getTime();
+    if (a.on && a.last !== dayKey(n) && at > alarmCheck && at <= +n && +n - at < 3600000) {
       a.last = dayKey(n); saveAlarms();
       ring('Wecker', `${a.time}${a.label ? ' · ' + a.label : ''}`);
     }
   }
+  alarmCheck = +n;
 }, 1000);
 function startTimer(sec) { timer.total = sec; timer.end = Date.now() + sec * 1000; timer.running = true; }
+// Offene Timer-Karten auf die Ansicht des gerade gestarteten Timers umbauen (sonst wirken ihre Knoepfe auf den falschen)
+const timerShown = () => window.dispatchEvent(new Event('timer-mode'));
 /** Fuer Sprachbefehle: normalen Timer starten (laeuft auch ohne sichtbares Widget) */
-export function voiceTimer(sec) { timer.mode = 'timer'; timer.left = 0; startTimer(sec); }
-export function stopVoiceTimer() { if (timer.mode !== 'timer') return false; const was = timer.running; timer.running = false; timer.left = 0; return was; }
+export function voiceTimer(sec) { if (timer.kind === 'pomo' && timer.running) pomoFocusOff(); timer.mode = timer.kind = 'timer'; timer.left = 0; startTimer(sec); timerShown(); }
+/** Fuer Sprachbefehle: echte Pomodoro-Runde mit Fokus-Modus (danach Pause, der Fokus-Modus endet mit der Runde) */
+export function voicePomodoro() { timer.mode = timer.kind = 'pomo'; timer.left = 0; timer.pomo = { phase: 'work', round: 1 }; startTimer(POMO.work); timerShown(); return pomoFocusOn(25); }
+/** "Timer stopp": stoppt Timer oder Pomodoro; eine laufende Pomodoro-Runde beendet auch ihren Fokus-Modus */
+export function stopVoiceTimer() {
+  const was = timer.running; timer.running = false; timer.left = 0;
+  if (timer.kind === 'pomo') { timer.total = 0; timer.pomo = { phase: 'work', round: 1 }; if (was) pomoFocusOff(); }
+  return was;
+}
 
 export const WIDGETS2 = {
   // ---------------------------------------------------------------- League of Legends
@@ -102,7 +134,7 @@ export const WIDGETS2 = {
       head.querySelector('[data-log]').onclick = () => {
         const u = profileUrl();
         if (!u) return openSettings('league');
-        invoke('launch', { target: u, args: '' });
+        invoke('launch', { target: u, args: '' }).catch((e) => launchFailed('League of Graphs', e));
       };
       head.querySelector('[data-s]').onclick = () => openSettings('league');
       const draw = () => {
@@ -153,7 +185,7 @@ export const WIDGETS2 = {
         if (period === 'today') days.push(dayKey(now));
         else { const mon = new Date(now); mon.setDate(now.getDate() - ((now.getDay() + 6) % 7)); for (let i = 0; i < 7; i++) { const d = new Date(mon); d.setDate(mon.getDate() + i); days.push(dayKey(d)); } }
         const sums = {};
-        for (const k of days) for (const [id, sec] of Object.entries(playtime[k] || {})) sums[id] = (sums[id] || 0) + sec;
+        for (const k of days) for (const [id, sec] of playEntries(playtime[k])) sums[id] = (sums[id] || 0) + sec;
         const rows = Object.entries(sums).filter(([, v]) => v >= 60).sort((a, b) => b[1] - a[1]);
         const total = rows.reduce((a, [, s]) => a + s, 0);
         const max = rows[0]?.[1] || 1;
@@ -185,7 +217,7 @@ export const WIDGETS2 = {
           e.preventDefault(); const inp = e.target.querySelector('input'); const v = inp.value.trim(); if (!v) return;
           todos.unshift({ id: uid(), text: v, done: false, created: Date.now() }); saveTodos(); draw(); body.querySelector('form input').focus();
         };
-        body.querySelectorAll('[data-t]').forEach((c) => (c.onchange = () => { { const t = todos.find((x) => x.id === c.dataset.t); t.done = c.checked; t.doneAt = c.checked ? Date.now() : null; logTodo(c.checked); } saveTodos(); window.dispatchEvent(new Event('todos-changed')); draw(); }));
+        body.querySelectorAll('[data-t]').forEach((c) => (c.onchange = () => { { const t = todos.find((x) => x.id === c.dataset.t); const prevAt = t.doneAt; t.done = c.checked; t.doneAt = c.checked ? Date.now() : null; logTodo(c.checked, c.checked ? t.doneAt : prevAt); } saveTodos(); window.dispatchEvent(new Event('todos-changed')); draw(); }));
         body.querySelectorAll('[data-del]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); const i = todos.findIndex((t) => t.id === b.dataset.del); todos.splice(i, 1); saveTodos(); draw(); }));
       };
       draw();
@@ -202,11 +234,23 @@ export const WIDGETS2 = {
       head.querySelector('.actions').innerHTML = `<div class="seg"><button data-m="timer">Timer</button><button data-m="pomo">Pomodoro</button><button data-m="alarm">Wecker</button></div>`;
       const segs = head.querySelectorAll('[data-m]');
       const setSeg = () => segs.forEach((b) => b.classList.toggle('on', b.dataset.m === timer.mode));
-      segs.forEach((b) => (b.onclick = () => { if (timer.running && b.dataset.m !== timer.mode && b.dataset.m !== 'alarm') { timer.running = false; setFocus(false); } timer.mode = b.dataset.m; setSeg(); build(); }));
-      const remaining = () => (timer.running ? Math.max(0, (timer.end - Date.now()) / 1000) : timer.left);
+      // Nur anschauen haelt nichts an: ein laufender Timer der anderen Art zaehlt im Hintergrund weiter
+      segs.forEach((b) => (b.onclick = () => { timer.mode = b.dataset.m; setSeg(); build(); }));
+      const own = () => timer.kind === timer.mode;
+      // Erst wer in dieser Ansicht etwas startet, beendet den anderen und faengt frisch an
+      // (keine Restzeit oder Runde der anderen Art uebernehmen)
+      const adopt = () => {
+        if (own()) return;
+        if (timer.kind === 'pomo') pomoFocusOff();
+        Object.assign(timer, { kind: timer.mode, running: false, left: 0, total: 0, pomo: { phase: 'work', round: 1 } });
+      };
+      const rest = () => (timer.running ? Math.max(0, (timer.end - Date.now()) / 1000) : timer.left);
+      const remaining = () => (own() ? rest() : 0);
       const fmt = (s) => { s = Math.ceil(s); const h = Math.floor(s / 3600); return `${h ? h + ':' : ''}${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`; };
+      let built = '';
       const build = () => {
         setSeg();
+        built = timer.mode;
         if (timer.mode === 'alarm') {
           body.innerHTML = `<div class="alarms">${alarms.map((a) => `<div class="alarm-row"><b>${a.time}</b><span>${esc(a.label || '')}</span>
               <label class="switch"><input type="checkbox" data-on="${a.id}" ${a.on ? 'checked' : ''}><span></span></label><button class="icon-btn" data-del="${a.id}">${icon('trash')}</button></div>`).join('') || '<div class="empty">Noch kein Wecker gestellt.</div>'}</div>
@@ -223,7 +267,7 @@ export const WIDGETS2 = {
         const pomo = timer.mode === 'pomo';
         body.innerHTML = `
           <div class="tm-big"></div>
-          <div class="tm-sub">${pomo ? `<span class="tm-phase"></span>` : ''}</div>
+          <div class="tm-sub">${pomo ? `<span class="tm-phase"></span>` : ''}<span class="tm-other"></span></div>
           <div class="progress" style="margin:10px 0 14px"><i class="tm-prog" style="background:var(--accent)"></i></div>
           ${pomo ? `<label class="focus-tog" title="Während der Fokus-Runden: Windows „Nicht stören“ an, Discord-Benachrichtigungen aus"><input type="checkbox" data-focus ${settings.focus.withPomodoro ? 'checked' : ''}> ${icon('focus')} Fokus-Modus (Benachrichtigungen aus)</label>` : ''}
           ${pomo ? '' : `<div class="tm-presets">${[1, 5, 10, 15, 30, 60].map((m) => `<button class="btn small" data-min="${m}">${m} min</button>`).join('')}</div>`}
@@ -232,37 +276,54 @@ export const WIDGETS2 = {
             <button data-a="toggle" class="main-btn" title="Start/Pause"></button>
             ${pomo ? `<button data-a="skip" title="Phase überspringen">${icon('next')}</button>` : `<button data-a="plus" title="+1 Minute">${icon('plus')}</button>`}
           </div>`;
-        body.querySelectorAll('[data-min]').forEach((b) => (b.onclick = () => { startTimer(+b.dataset.min * 60); tick(); }));
+        body.querySelectorAll('[data-min]').forEach((b) => (b.onclick = () => { adopt(); startTimer(+b.dataset.min * 60); tick(); }));
         body.querySelector('[data-a=toggle]').onclick = () => {
+          adopt();
           if (timer.running) { timer.left = remaining(); timer.running = false; }
           else if (timer.left > 0) { timer.end = Date.now() + timer.left * 1000; timer.running = true; }
           else if (pomo) { startTimer(POMO[timer.pomo.phase]); }
           else { startTimer(5 * 60); }
-          if (pomo && timer.running && timer.pomo.phase === 'work' && settings.focus.withPomodoro) setFocus(true, Math.ceil(remaining() / 60));
+          if (pomo && timer.running && timer.pomo.phase === 'work' && settings.focus.withPomodoro) pomoFocusOn(Math.ceil(remaining() / 60));
           tick();
         };
-        body.querySelector('[data-a=reset]').onclick = () => { timer.running = false; timer.left = 0; timer.total = 0; if (pomo) { timer.pomo = { phase: 'work', round: 1 }; setFocus(false); } tick(); };
+        body.querySelector('[data-a=reset]').onclick = () => {
+          if (!own()) return tick(); // hier laeuft nichts; den Timer der anderen Ansicht nicht anfassen
+          timer.running = false; timer.left = 0; timer.total = 0;
+          if (pomo) { timer.pomo = { phase: 'work', round: 1 }; pomoFocusOff(); }
+          tick();
+        };
         const ft = body.querySelector('[data-focus]');
-        if (ft) ft.onchange = () => { settings.focus.withPomodoro = ft.checked; saveSettings('focus'); if (!ft.checked) setFocus(false); else if (timer.running && timer.pomo.phase === 'work') setFocus(true, Math.ceil(remaining() / 60)); };
+        if (ft) ft.onchange = () => { settings.focus.withPomodoro = ft.checked; saveSettings('focus'); if (!ft.checked) pomoFocusOff(); else if (own() && timer.running && timer.pomo.phase === 'work') pomoFocusOn(Math.ceil(remaining() / 60)); };
         const plus = body.querySelector('[data-a=plus]');
-        if (plus) plus.onclick = () => { if (timer.running) { timer.end += 60000; timer.total += 60; } else { timer.left += 60; timer.total = Math.max(timer.total, timer.left); } tick(); };
+        if (plus) plus.onclick = () => {
+          adopt();
+          if (timer.running) { timer.end += 60000; timer.total += 60; }
+          else { if (timer.left <= 0) timer.total = 0; timer.left += 60; timer.total += 60; } // abgelaufener Timer: neu mit leerem Balken
+          tick();
+        };
         const skip = body.querySelector('[data-a=skip]');
-        if (skip) skip.onclick = () => { timer.end = Date.now(); timer.running = true; };
+        if (skip) skip.onclick = () => { adopt(); timer.end = Date.now(); timer.running = true; };
         tick();
       };
       const tick = () => {
+        if (built !== timer.mode) return build(); // Ansicht von aussen gewechselt (Jarvis „Pomodoro“, „Timer 10 Minuten“)
         if (timer.mode === 'alarm') return;
         const big = body.querySelector('.tm-big'); if (!big) return;
         const rem = remaining();
-        const pomo = timer.mode === 'pomo';
-        big.textContent = fmt(rem || (pomo && !timer.total ? POMO[timer.pomo.phase] : 0));
-        body.querySelector('.tm-prog').style.width = (timer.total ? (1 - rem / timer.total) * 100 : 0) + '%';
+        const pomo = timer.mode === 'pomo', mine = own();
+        const total = mine ? timer.total : 0, P = mine ? timer.pomo : { phase: 'work', round: 1 };
+        big.textContent = fmt(rem || (pomo && !total ? POMO[P.phase] : 0));
+        body.querySelector('.tm-prog').style.width = (total ? (1 - rem / total) * 100 : 0) + '%';
         const ph = body.querySelector('.tm-phase');
-        if (ph) ph.textContent = `${timer.pomo.phase === 'work' ? 'Fokus' : timer.pomo.phase === 'long' ? 'Lange Pause' : 'Pause'} · Runde ${timer.pomo.round}`;
-        body.querySelector('[data-a=toggle]').innerHTML = icon(timer.running ? 'pause' : 'play');
+        if (ph) ph.textContent = `${P.phase === 'work' ? 'Fokus' : P.phase === 'long' ? 'Lange Pause' : 'Pause'} · Runde ${P.round}`;
+        const other = !mine && (timer.running || timer.left > 0);
+        body.querySelector('.tm-other').textContent = other ? `${pomo ? ' · ' : ''}${timer.kind === 'pomo' ? 'Pomodoro' : 'Timer'} ${timer.running ? 'läuft' : 'pausiert'}: ${fmt(rest())}` : '';
+        body.querySelector('[data-a=toggle]').innerHTML = icon(mine && timer.running ? 'pause' : 'play');
       };
       build();
-      return on('tick', tick);
+      window.addEventListener('timer-mode', build);
+      const off = on('tick', tick);
+      return () => { off(); window.removeEventListener('timer-mode', build); };
     },
   },
 
@@ -292,6 +353,7 @@ export const WIDGETS2 = {
     mount(body, head) {
       head.querySelector('.title').textContent = 'Schnellaktionen';
       let dragging = false;
+      const devOpts = (a) => (a?.devices || []).map((d) => `<option value="${esc(d.id)}" ${d.default ? 'selected' : ''}>${esc(d.name)}</option>`).join('') || '<option>Audiogeräte werden geladen …</option>';
       const draw = () => {
         const a = state.audio;
         body.innerHTML = `
@@ -300,7 +362,7 @@ export const WIDGETS2 = {
             <input type="range" min="0" max="100" value="${a ? Math.round(a.volume * 100) : 50}" data-vol>
             <b class="vol-val">${a ? Math.round(a.volume * 100) : '–'}</b>
           </div>
-          <select class="input" data-dev style="width:100%;margin-top:10px">${(a?.devices || []).map((d) => `<option value="${esc(d.id)}" ${d.default ? 'selected' : ''}>${esc(d.name)}</option>`).join('') || '<option>Audiogeräte werden geladen …</option>'}</select>
+          <select class="input" data-dev style="width:100%;margin-top:10px">${devOpts(a)}</select>
           <div class="q-grid">
             <button class="q-btn" data-p="lock">${icon('lock')}<span>Sperren</span></button>
             <button class="q-btn" data-p="sleep">${icon('moonz')}<span>Energie sparen</span></button>
@@ -324,8 +386,18 @@ export const WIDGETS2 = {
           invoke('power', { action: b.dataset.p }).catch((e) => toast(String(e), true));
         }));
       };
+      // Neue Werte nur eintragen (nicht neu zeichnen): so behaelt ein Knopf den Fokus, ein scharfer
+      // Herunterfahren-Knopf bleibt scharf und Stumm/Regler zeigen sofort den echten Stand
+      const sync = () => {
+        const a = state.audio;
+        const mute = body.querySelector('[data-mute]'), vol = body.querySelector('[data-vol]'), dev = body.querySelector('[data-dev]');
+        if (!mute || !vol || !dev) return draw();
+        mute.innerHTML = icon(a?.muted ? 'mute' : 'volume');
+        if (!dragging) { vol.value = a ? Math.round(a.volume * 100) : 50; body.querySelector('.vol-val').textContent = a ? Math.round(a.volume * 100) : '–'; }
+        if (document.activeElement !== dev) dev.innerHTML = devOpts(a);
+      };
       draw();
-      return on('audio', () => { if (!dragging && !body.contains(document.activeElement)) draw(); });
+      return on('audio', sync);
     },
   },
 
@@ -348,7 +420,7 @@ export const WIDGETS2 = {
             <span class="st-txt"><b>${esc(s.name)}${s.live && s.uptime ? ` <em class="st-up">seit ${esc(s.uptime)}</em>` : ''}</b><small>${s.error ? 'nicht erreichbar' : s.live ? esc([s.game, s.title].filter(Boolean).join(' · ') || 'live') : 'offline'}</small></span>
             ${s.live ? '<span class="live-badge">LIVE</span>' : ''}
           </button>`).join('') || '<div class="empty">Wird geladen …</div>'}</div>`;
-        body.querySelectorAll('[data-url]').forEach((b) => (b.onclick = () => invoke('launch', { target: b.dataset.url, args: '' })));
+        body.querySelectorAll('[data-url]').forEach((b) => (b.onclick = () => invoke('launch', { target: b.dataset.url, args: '' }).catch((e) => launchFailed('Der Stream', e))));
       };
       draw();
       return on('streams', draw);

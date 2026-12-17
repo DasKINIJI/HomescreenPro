@@ -323,12 +323,16 @@ struct FileIndex {
 }
 static INDEX: Mutex<Option<FileIndex>> = Mutex::new(None);
 
-fn index_dir(dir: &Path, depth: u32, out: &mut Vec<(String, Entry)>) {
-    if out.len() > 60000 {
+/// Sammelt Dateien und Ordner bis `depth` Ebenen tief, hoechstens bis `out` `cap` Eintraege hat.
+fn index_dir(dir: &Path, depth: u32, out: &mut Vec<(String, Entry)>, cap: usize) {
+    if out.len() >= cap {
         return;
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
+        if out.len() >= cap {
+            return;
+        }
         let name = e.file_name().to_string_lossy().to_string();
         if name.starts_with('.') || name.starts_with('$') || name == "node_modules" || name.eq_ignore_ascii_case("desktop.ini") {
             continue;
@@ -338,10 +342,13 @@ fn index_dir(dir: &Path, depth: u32, out: &mut Vec<(String, Entry)>) {
         let p = e.path();
         out.push((name.to_lowercase(), Entry { name, path: p.to_string_lossy().to_string(), dir: is_dir }));
         if is_dir && depth > 0 {
-            index_dir(&p, depth - 1, out);
+            index_dir(&p, depth - 1, out, cap);
         }
     }
 }
+
+/// Eintraege pro Ordner (Desktop, Dokumente, Downloads …): ein voller Ordner verdraengt die anderen nicht
+const ROOT_CAP: usize = 15000;
 
 pub fn search_files(query: &str, roots: Vec<PathBuf>) -> Vec<Entry> {
     let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
@@ -349,22 +356,34 @@ pub fn search_files(query: &str, roots: Vec<PathBuf>) -> Vec<Entry> {
         return Vec::new();
     }
     let mut guard = INDEX.lock().unwrap();
-    let stale = guard.as_ref().map(|i| i.built.elapsed().as_secs() > 300).unwrap_or(true);
+    let stale = guard.as_ref().map(|i| i.built.elapsed().as_secs() > 60).unwrap_or(true);
     if stale {
         let mut items = Vec::new();
-        for r in roots {
-            index_dir(&r, 5, &mut items);
+        for r in &roots {
+            let cap = items.len() + ROOT_CAP;
+            index_dir(r, 5, &mut items, cap);
         }
         *guard = Some(FileIndex { built: Instant::now(), items });
     }
+    // Die oberste Ebene jedes Mal frisch lesen: eben gespeicherte Downloads oder Desktop-Dateien gleich finden
+    let mut fresh = Vec::new();
+    if !stale {
+        for r in &roots {
+            let cap = fresh.len() + ROOT_CAP;
+            index_dir(r, 0, &mut fresh, cap);
+        }
+    }
     let idx = guard.as_ref().unwrap();
-    let mut hits: Vec<&(String, Entry)> = idx
-        .items
+    let mut seen = std::collections::HashSet::new();
+    let mut hits: Vec<&(String, Entry)> = fresh
         .iter()
+        .chain(idx.items.iter())
         .filter(|(low, _)| words.iter().all(|w| low.contains(w.as_str())))
+        .filter(|(_, e)| seen.insert(e.path.clone()))
         .collect();
     hits.sort_by_key(|(low, _)| (!low.starts_with(words[0].as_str()), low.len()));
-    hits.into_iter().take(8).map(|(_, e)| e.clone()).collect()
+    // Inzwischen geloeschte oder umbenannte Dateien nicht mehr anbieten
+    hits.into_iter().filter(|(_, e)| Path::new(&e.path).exists()).take(8).map(|(_, e)| e.clone()).collect()
 }
 
 // ---------------------------------------------------------------- Aktive Zeit am PC
@@ -465,6 +484,23 @@ pub fn mute_apps(_names: &[String], _mute: bool) -> u32 {
 
 // ---------------------------------------------------------------- Sprachsteuerung
 
+#[cfg(windows)]
+#[allow(clippy::type_complexity)]
+static LISTEN_OP: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+#[cfg(windows)]
+static LISTEN_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Bricht ein laufendes listen() ab (Jarvis-Fenster geschlossen); listen() gibt dann leeren Text zurueck.
+#[cfg(windows)]
+pub fn listen_cancel() {
+    LISTEN_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(cancel) = LISTEN_OP.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        cancel();
+    }
+}
+#[cfg(not(windows))]
+pub fn listen_cancel() {}
+
 /// Hoert einen Satz ueber das Mikrofon und gibt ihn als Text zurueck
 /// (Windows-Spracherkennung, Sprache wie in Windows eingestellt).
 #[cfg(windows)]
@@ -485,6 +521,7 @@ pub fn listen() -> Result<String, String> {
             format!("{} (0x{code:08X})", e.message())
         }
     };
+    LISTEN_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
     let rec = SpeechRecognizer::new().map_err(map)?;
     if let Ok(t) = rec.Timeouts() {
         let _ = t.SetInitialSilenceTimeout(TimeSpan { Duration: 6 * 10_000_000 });
@@ -494,7 +531,20 @@ pub fn listen() -> Result<String, String> {
     if comp.Status().map_err(map)? != SpeechRecognitionResultStatus::Success {
         return Err("LANG".into());
     }
-    let res = rec.RecognizeAsync().map_err(map)?.get().map_err(map)?;
+    if LISTEN_CANCEL.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(String::new());
+    }
+    let op = rec.RecognizeAsync().map_err(map)?;
+    let c = op.clone();
+    *LISTEN_OP.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
+        let _ = c.Cancel();
+    }));
+    let res = op.get();
+    LISTEN_OP.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if LISTEN_CANCEL.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(String::new());
+    }
+    let res = res.map_err(map)?;
     let status = res.Status().map_err(map)?;
     if status == SpeechRecognitionResultStatus::UserCanceled || status == SpeechRecognitionResultStatus::TimeoutExceeded {
         return Ok(String::new());

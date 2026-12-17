@@ -16,7 +16,7 @@ export const PROVIDERS = {
   },
   claude: {
     name: 'Claude',
-    models: ['claude-opus-5-5'],
+    models: ['claude-haiku-5-5'],
   },
 };
 
@@ -121,9 +121,10 @@ async function callGemini(model, key, system, history) {
 
 async function callClaude(model, key, system, history) {
   const r = await post('https://api.anthropic.com/v1/messages', {
-    'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'server-side-fallback-2026-07-01',
+    'x-api-key': key, 'anthropic-version': '2023-06-01',
   }, {
-    model, max_tokens: 1500, output_config: { effort: 'low' }, fallbacks: 'default', system,
+    // Haiku 5.5 hat keine serverseitigen Fallbacks, daher kein fallbacks-Feld
+    model, max_tokens: 1500, output_config: { effort: 'low' }, system,
     tools: TOOLS.map((t) => ({ name: t.name, description: t.description, input_schema: schema(t) })),
     messages: history,
   });
@@ -166,7 +167,7 @@ const clean = (s) => String(s || '').replace(/<think>[\s\S]*?<\/think>/g, '').re
 export async function testKey(provider, key) {
   if (provider === 'claude') {
     const r = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      { model: 'claude-opus-5-5', max_tokens: 64, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Antworte nur mit: OK' }] });
+      { model: PROVIDERS.claude.models[0], max_tokens: 64, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Antworte nur mit: OK' }] });
     if (r.status < 400) return true;
     throw new Error(r.d.error?.message || 'HTTP ' + r.status);
   }

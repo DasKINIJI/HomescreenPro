@@ -2,9 +2,9 @@
 import { icon } from './icons.js';
 import { invoke, isApp, listen, onFileDrop } from './api.js';
 import { settings, saveSettings, onSettings, WIDGETS, SIZES, uid, activeProfile } from './store.js';
-import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, loadWeather, refreshDiscord, searchCity } from './data.js';
+import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, loadWeather, refreshDiscord, searchCity, keysInjected } from './data.js';
 import { applyEffect, currentSeason, activeEffect, SEASONS } from './effects.js';
-import { WIDGET_IMPL, esc, weatherInfo, isoWeek } from './widgets.js';
+import { WIDGET_IMPL, esc, firstChar, weatherInfo, isoWeek } from './widgets.js';
 import { WIDGETS2 } from './widgets2.js';
 import { WIDGETS3 } from './widgets3.js';
 import { WIDGETS4 } from './widgets4.js';
@@ -12,7 +12,7 @@ import { WIDGETS5 } from './widgets5.js';
 import { initData14, watchCards, logError } from './data14.js';
 import { runSetup } from './setup.js';
 import { refreshLoungeTop } from './lounge.js';
-import { applyShell, currentShell } from './layouts.js';
+import { applyShell, currentShell, launchGame } from './layouts.js';
 import { initFeatures, setMini } from './features.js';
 import { initFriends } from './friends.js';
 import { applyBackground } from './background.js';
@@ -20,8 +20,8 @@ import { startPolling2, getApps } from './data2.js';
 import { setFocus } from './focus.js';
 Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3, WIDGETS4, WIDGETS5);
 import { initSettings, open as openSettingsModal, BACKGROUNDS, prettyKey } from './settings.js';
-import { toast } from './ui.js';
-import { initJarvis } from './jarvis.js';
+import { toast, launchFailed, syncInert } from './ui.js';
+import { initJarvis, listenOnce } from './jarvis.js';
 
 // Bilder, die nicht laden: ohne Inline-Skripte (Content Security Policy) behandeln
 document.addEventListener('error', (e) => {
@@ -46,13 +46,60 @@ function lighten(hex, f) {
   const m = (c) => Math.round(c + (255 - c) * f);
   return `rgb(${m(r)}, ${m(g)}, ${m(b)})`;
 }
+const setAccent = (st, hex) => {
+  const [r, g, b] = hexToRgb(hex);
+  st.setProperty('--accent', hex);
+  st.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
+  st.setProperty('--accent-2', lighten(hex, 0.32));
+};
+
+// Akzent aus dem Albumcover: der satteste mittelhelle Punkt eines 24x24-Abbilds, Helligkeit begrenzt
+let coverHex = null, coverSrc = null;
+function coverColor(src) {
+  return new Promise((done) => {
+    const img = new Image();
+    img.onerror = () => done(null);
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 24;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.drawImage(img, 0, 0, 24, 24);
+      const d = x.getImageData(0, 0, 24, 24).data;
+      let best = null, top = 0.15;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+        const s = max === min ? 0 : (max - min) / (1 - Math.abs(2 * l - 1));
+        const score = s * (1 - Math.abs(l - 0.5) * 2);
+        if (score > top) { top = score; best = [r, g, b, max, min]; }
+      }
+      if (!best) return done(null);
+      const [r, g, b, max, min] = best;
+      const dd = max - min;
+      const h = max === r ? ((g - b) / dd + 6) % 6 : max === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
+      /* Farbton behalten, Saettigung 65 % und Helligkeit 60 % fest: lesbar auf dunklem Grund */
+      const f = (n) => { const k = (n + h * 2) % 12; return Math.round(255 * (0.6 - 0.26 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+      done('#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join(''));
+    };
+    img.src = src;
+  });
+}
+async function syncCover() {
+  const t = settings.accentFromCover ? state.media?.thumbnail || null : null;
+  if (t === coverSrc) return;
+  coverSrc = t;
+  const hex = t ? await coverColor(t) : null;
+  if (coverSrc !== t) return;
+  coverHex = hex;
+  applyTheme();
+}
 
 function applyTheme() {
   const root = document.documentElement.style;
-  const [r, g, b] = hexToRgb(settings.accent);
-  root.setProperty('--accent', settings.accent);
-  root.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
-  root.setProperty('--accent-2', lighten(settings.accent, 0.32));
+  setAccent(root, settings.accent);
+  // Coverfarbe am body: gilt so auch im HomescreenPro-Design, das am body eigene Akzentfarben setzt
+  if (coverHex) setAccent(document.body.style, coverHex);
+  else ['--accent', '--accent-rgb', '--accent-2'].forEach((k) => document.body.style.removeProperty(k));
   const bg = BACKGROUNDS[settings.background] || BACKGROUNDS.black;
   ['--bg', '--bg-side', '--card', '--card-2', '--line', '--line-2'].forEach((k, i) => root.setProperty(k, bg.v[i]));
   document.body.classList.toggle('bg-gradient', !!bg.gradient);
@@ -60,6 +107,7 @@ function applyTheme() {
   const app = $('#app');
   app.style.zoom = settings.scale;
   app.style.height = `calc(100vh / ${settings.scale})`;
+  app.style.setProperty('--zoom', settings.scale);
   app.classList.toggle('no-right', !settings.rightbar);
   // Zusaetzliche Designs: 'classic' ist das bisherige und bleibt Standard
   if (settings.theme && settings.theme !== 'classic') document.body.dataset.theme = settings.theme;
@@ -148,6 +196,8 @@ export function switchProfile(id, quiet) {
   settings.layout = p.layout;
   saveSettings('layout');
   renderGrid(); renderProfiles(); renderEditHint();
+  // Offener Einstellungs-Tab „Widgets“ zeigt sonst noch die Zeilen des alten Profils
+  window.dispatchEvent(new Event('profile-switched'));
   if (!quiet) toast(`Profil: ${p.name}`);
 }
 window.__switchProfile = switchProfile;
@@ -180,8 +230,18 @@ function renderGrid() {
     const { card, cleanup } = makeCard(w.id, w.size);
     gridCleanups.push(cleanup);
     grid.appendChild(card);
-    card.querySelector('[data-size]').onchange = (e) => { w.size = e.target.value; saveSettings('layout'); renderGrid(); };
-    card.querySelector('[data-hide]').onclick = () => { w.on = false; saveSettings('layout'); renderGrid(); renderEditHint(); };
+    // Nach dem Neuzeichnen den Tastaturfokus nicht auf BODY fallen lassen
+    card.querySelector('[data-size]').onchange = (e) => {
+      const had = card.contains(document.activeElement);
+      w.size = e.target.value; saveSettings('layout'); renderGrid();
+      if (had) $(`#grid .card[data-id="${w.id}"] [data-size]`)?.focus();
+    };
+    card.querySelector('[data-hide]').onclick = () => {
+      const vis = settings.layout.filter((x) => x.on && WIDGET_IMPL[x.id]);
+      const next = vis[vis.indexOf(w) + 1] || vis[vis.indexOf(w) - 1];
+      w.on = false; saveSettings('layout'); renderGrid(); renderEditHint();
+      (next ? $(`#grid .card[data-id="${next.id}"] [data-hide]`) : $('#editBtn'))?.focus();
+    };
     card.querySelector('.grip').onpointerdown = (e) => startDrag(e, w.id, card);
   }
   watchCards(grid);
@@ -201,8 +261,10 @@ function renderEditHint() {
   $('#editHint').innerHTML = `${icon('info')} <span>Karten am Griff „Verschieben“ ziehen, Größe wählen oder ausblenden.</span>
     ${hidden.length ? `<span style="margin-left:auto;color:var(--muted)">Hinzufügen:</span>${hidden.map((w) => `<button class="btn small" data-show="${w.id}">${icon('plus')} ${WIDGETS[w.id].name}</button>`).join('')}` : ''}`;
   $('#editHint').querySelectorAll('[data-show]').forEach((b) => (b.onclick = () => {
+    const had = b === document.activeElement;
     settings.layout.find((w) => w.id === b.dataset.show).on = true;
     saveSettings('layout'); renderGrid(); renderEditHint();
+    if (had) $(`#grid .card[data-id="${b.dataset.show}"] [data-size]`)?.focus();
   }));
 }
 
@@ -262,7 +324,7 @@ function greeting(h) {
 function countdown(now) {
   const y = now.getFullYear();
   const list = [
-    [new Date(y, 11, 24), 'Heiligabend'], [new Date(y, 11, 31), 'Silvester'], [new Date(y + 1, 0, 1), 'Neujahr'],
+    [new Date(y, 0, 1), 'Neujahr'], [new Date(y, 11, 24), 'Heiligabend'], [new Date(y, 11, 31), 'Silvester'], [new Date(y + 1, 0, 1), 'Neujahr'],
   ];
   const today = new Date(y, now.getMonth(), now.getDate());
   for (const [d, n] of list) {
@@ -314,9 +376,15 @@ function scIcon(sc) {
   const m = String(sc.target).match(/^https?:\/\/([^/]+)/i);
   if (m) return `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(m[1])}&sz=64" alt="" data-err="globe">`;
   if (/^[a-z][\w+.-]+:(?!\\)/i.test(sc.target)) return '<span class="sc-emo">🔗</span>';
-  if (/\.(exe|lnk|url|bat|cmd|appref-ms)$/i.test(sc.target)) return `<span class="sc-ltr">${esc((sc.name || '?').slice(0, 1).toUpperCase())}</span>`;
+  if (/\.(exe|lnk|url|bat|cmd|appref-ms)$/i.test(sc.target)) return `<span class="sc-ltr">${esc(firstChar(sc.name || '?').toUpperCase())}</span>`;
   if (/\.[a-z0-9]{2,5}$/i.test(sc.target)) return '<span class="sc-emo">📄</span>';
   return '<span class="sc-emo">📁</span>';
+}
+// Gespeichertes Ziel so oeffnen, wie es gemeint ist: „lemonde.fr“ als Webseite, „notepad.exe“ als Programm (Klick und Jarvis)
+function scTarget(target) {
+  const t = String(target || '').trim();
+  const bareHost = /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t) && !/^[a-z]:/i.test(t);
+  return bareHost && (t.includes('/') || (!FILE_EXT.test(t) && !/\.(url|cmd|msc|cpl|appref-ms)$/i.test(t))) ? 'https://' + t : t;
 }
 function renderShortcuts(box) {
   const list = settings.shortcuts;
@@ -330,7 +398,7 @@ function renderShortcuts(box) {
         <h4>${icon(scForm.i == null ? 'plus' : 'edit')} ${scForm.i == null ? 'Neuer Shortcut' : 'Shortcut bearbeiten'}</h4>
         <input class="input" name="name" placeholder="Name, z. B. YouTube" value="${esc(scForm.name || '')}" maxlength="18" required>
         <input class="input" name="target" placeholder="Webseite, Programm, Datei oder Ordner" value="${esc(scForm.target || '')}" required>
-        <div class="sc-row"><input class="input" name="icon" placeholder="😀" title="Emoji (optional)" value="${esc(scForm.icon || '')}" maxlength="4">
+        <div class="sc-row"><input class="input" name="icon" placeholder="😀" title="Emoji (optional)" value="${esc(scForm.icon || '')}" maxlength="16">
           <div class="sc-cols">${SC_COLORS.map((c) => `<button type="button" class="sw ${(scForm.color || SC_COLORS[0]) === c ? 'on' : ''}" data-col="${c}" style="background:${c}"></button>`).join('')}</div></div>
         <div class="sc-hint">Beispiele: <code>youtube.com</code>, <code>C:\\Users\\…\\Dokumente</code>, <code>steam://open/games</code>. Tipp: Datei oder Verknüpfung aufs Fenster ziehen, während Shortcuts offen sind.</div>
         <div class="sc-row"><button class="btn small primary" type="submit">${icon('check')} Speichern</button><button class="btn small" type="button" data-sccancel>Abbrechen</button></div>
@@ -340,9 +408,8 @@ function renderShortcuts(box) {
     if (e.target.closest('[data-scdel]')) { list.splice(i, 1); saveSettings('shortcuts'); renderRight(true); return; }
     if (scEdit) { scForm = { i, ...list[i] }; renderRight(true); return; }
     const sc = list[i];
-    let t = sc.target.trim();
-    if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t) && !/^[a-z]:/i.test(t)) t = 'https://' + t;
-    invoke('launch', { target: t, args: '' }).then(() => toast(`${sc.name} wird geöffnet …`)).catch(() => toast(`${sc.name} konnte nicht geöffnet werden`, true));
+    const t = scTarget(sc.target);
+    invoke('launch', { target: t, args: '' }).then(() => toast(`${sc.name} wird geöffnet …`)).catch((e) => launchFailed(sc.name, e));
   }));
   box.querySelector('[data-scadd]').onclick = () => { scForm = { i: null, color: SC_COLORS[list.length % SC_COLORS.length] }; renderRight(true); setTimeout(() => $('#rightbar .sc-form input')?.focus(), 30); };
   const f = box.querySelector('.sc-form');
@@ -354,7 +421,7 @@ function renderShortcuts(box) {
       const d = Object.fromEntries(new FormData(f));
       let target = d.target.trim().replace(/^"|"$/g, '');
       if (/^(www\.)?[\w-]+(\.[\w-]+)*\.(com|de|net|org|tv|gg|io|me|app|dev|eu|co|xyz|info|at|ch|uk|fm|so|ai)(\/\S*)?$/i.test(target)) target = 'https://' + target;
-      const sc = { id: scForm.id || uid(), name: d.name.trim(), target, icon: d.icon.trim(), color: scForm.color || SC_COLORS[0] };
+      const sc = { id: scForm.id || uid(), name: d.name.trim(), target, icon: firstChar(d.icon.trim()), color: scForm.color || SC_COLORS[0] };
       if (scForm.i == null) list.push(sc); else list[scForm.i] = sc;
       scForm = null; saveSettings('shortcuts'); renderRight(true);
     };
@@ -406,7 +473,7 @@ function renderRight(force) {
       <div class="controls" style="justify-content:flex-start;margin-top:10px">
         <button data-a="prev">${icon('prev')}</button><button data-a="toggle" class="main-btn" style="width:36px;height:36px">${icon(m.playing ? 'pause' : 'play')}</button><button data-a="next">${icon('next')}</button></div></div>` : ''}
     ${state.focus && settings.focus.hidePanel ? `<div class="panel focus-panel"><h4>${icon('focus')} Fokus-Modus</h4><div class="empty">Discord und andere Benachrichtigungen sind pausiert, bis die Fokus-Runde vorbei ist.</div><button class="btn small" data-endfocus>Fokus beenden</button></div>` : `<div class="panel"><h4>${icon('chat')} Discord <span style="margin-left:auto;font-weight:500;font-size:12px;color:${dc.running ? 'var(--good)' : 'var(--muted)'}">${dc.running ? 'läuft' : 'aus'}</span></h4>
-      ${online.length ? online.map((u, i) => `<div class="member"><span class="n">${i + 1}</span><div class="avatar">${u.avatar_url ? `<img src="${esc(u.avatar_url)}" alt="">` : esc((u.username || '?')[0])}<span class="dot ${u.status === 'online' ? 'on' : u.status === 'idle' ? 'idle' : 'dnd'}"></span></div><span>${esc(u.username)}</span></div>`).join('')
+      ${online.length ? online.map((u, i) => `<div class="member"><span class="n">${i + 1}</span><div class="avatar">${u.avatar_url ? `<img src="${esc(u.avatar_url)}" alt="">` : esc(firstChar(u.username || '?'))}<span class="dot ${u.status === 'online' ? 'on' : u.status === 'idle' ? 'idle' : 'dnd'}"></span></div><span>${esc(u.username)}</span></div>`).join('')
         : `<div class="empty">${dc.server ? 'Niemand online' : 'Server in den Einstellungen verbinden, um Online-Freunde zu sehen.'}</div>`}
     </div>`}`;
   bindHead();
@@ -423,49 +490,88 @@ function renderSideStatus() {
 
 function renderUser() {
   $('#userName').textContent = settings.name || 'Name eingeben';
-  $('#avatar').textContent = (settings.name || 'I').slice(0, 1).toUpperCase();
+  $('#avatar').textContent = firstChar(settings.name || 'I').toUpperCase();
   $('#brandName').textContent = settings.brand || 'Homescreen';
   $('#brandName').classList.toggle('brand-default', !settings.brand || settings.brand === 'Homescreen');
 }
 
 // ---------------------------------------------------------------- Suche & Sprachsteuerung (Strg + K)
 let results = [], selIdx = 0, fileHits = [], fileQ = '', fileTimer;
+const normName = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const FILE_EXT = /\.(docx?|xlsx?|pptx?|pdf|txt|rtf|odt|ods|csv|png|jpe?g|gif|bmp|webp|mp[34]|wav|mkv|avi|exe|lnk|bat|7z|rar)$/i;
 const looksLikeUrl = (q) => /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i.test(q) && !/\s/.test(q);
-const openTarget = (target, label) => invoke('launch', { target, args: '' }).then(() => toast(`${label} wird geöffnet …`)).catch(() => toast(`${label} konnte nicht geöffnet werden`, true));
+const openTarget = (target, label) => invoke('launch', { target, args: '' }).then(() => toast(`${label} wird geöffnet …`)).catch((e) => launchFailed(label, e));
 function renderSearch() {
   const raw = $('#search').value.trim();
   const q = raw.toLowerCase();
   const box = $('#searchResults');
-  if (!q) { box.hidden = true; return; }
-  const apps = (window.__apps || []).filter((a) => a.name.toLowerCase().includes(q) && !settings.games.find((g) => g.name.toLowerCase() === a.name.toLowerCase()))
+  // Leeres Feld: alte Treffer vergessen, sonst startet Enter den letzten Treffer erneut
+  if (!q) { results = []; selIdx = 0; box.hidden = true; return; }
+  // "counter strike" findet "Counter-Strike 2", "baldurs gate" findet "Baldur's Gate 3"
+  const nq = normName(q);
+  const hit = (name) => { const n = String(name || '').toLowerCase(); return n.includes(q) || (!!nq && normName(n).includes(nq)); };
+  const prevSel = selIdx > 0 ? results[selIdx] : null; // Auswahl behalten, wenn spaeter Datei-Treffer dazukommen
+  const files = fileQ === q ? fileHits.map((f) => ({ label: f.name, hint: f.dir ? 'Ordner' : 'Datei', ico: f.dir ? 'folder' : 'file', run: () => openTarget(f.path, f.name) })) : [];
+  // "bericht.pdf" sieht aus wie eine Webadresse: Dateinamen sind keine Webseite, ein passender Datei-Treffer kommt zuerst
+  const fileLike = files.some((f) => f.label.toLowerCase() === q);
+  const url = looksLikeUrl(raw) && !(FILE_EXT.test(raw) && !/[/:]/.test(raw)) ? [{ label: raw.replace(/^https?:\/\//, ''), hint: 'Webseite öffnen', ico: 'globe', run: () => openTarget(/^https?:/i.test(raw) ? raw : 'https://' + raw, 'Webseite') }] : [];
+  const apps = (window.__apps || []).filter((a) => hit(a.name) && !settings.games.find((g) => g.name.toLowerCase() === a.name.toLowerCase()))
     .sort((a, b) => !a.name.toLowerCase().startsWith(q) - !b.name.toLowerCase().startsWith(q)).slice(0, 6);
+  // "Battle.net" oder "Paint.NET" sehen auch wie Webadressen aus: ein Spiel oder Programm mit genau diesem Namen geht vor
+  const nameLike = settings.games.some((g) => g.name.toLowerCase() === q) || apps.some((a) => a.name.toLowerCase() === q);
   results = [
-    ...(looksLikeUrl(raw) ? [{ label: raw.replace(/^https?:\/\//, ''), hint: 'Webseite öffnen', ico: 'globe', run: () => openTarget(/^https?:/i.test(raw) ? raw : 'https://' + raw, 'Webseite') }] : []),
-    ...settings.games.filter((g) => g.name.toLowerCase().includes(q)).slice(0, 6).map((g) => ({ label: g.name, hint: 'Spiel starten', ico: 'gamepad', run: () => invoke('launch', { target: g.target, args: g.args || '' }).then(() => { toast(g.name + ' wird gestartet …'); if (isApp) setTimeout(() => invoke('hide_window'), 800); }).catch(() => toast('Start fehlgeschlagen', true)) })),
+    ...(fileLike ? files : nameLike ? [] : url),
+    ...settings.games.filter((g) => hit(g.name)).slice(0, 6).map((g) => ({ label: g.name, hint: 'Spiel starten', ico: 'gamepad', run: () => launchGame(g) })),
     ...apps.map((a) => ({ label: a.name, hint: 'Programm', ico: 'app', run: () => openTarget(a.path, a.name) })),
     ...settings.profiles.filter((p) => p.name.toLowerCase().includes(q)).map((p) => ({ label: p.name, hint: 'Profil wechseln', ico: p.icon, run: () => { showPage('home'); switchProfile(p.id); } })),
     ...Object.entries(PAGES).filter(([, p]) => p.name.toLowerCase().includes(q)).map(([k, p]) => ({ label: p.name, hint: 'Seite', ico: p.icon, run: () => showPage(k) })),
     ...(['einstellungen', 'settings', 'farbe', 'design', 'schnee'].some((w) => w.startsWith(q) || q.startsWith(w)) ? [{ label: 'Einstellungen', hint: 'öffnen', ico: 'settings', run: () => openSettingsModal('general') }] : []),
-    ...(fileQ === q ? fileHits.map((f) => ({ label: f.name, hint: f.dir ? 'Ordner' : 'Datei', ico: f.dir ? 'folder' : 'file', run: () => openTarget(f.path, f.name) })) : []),
+    ...(fileLike ? url : nameLike ? [...url, ...files] : files),
     { label: `„${raw}“ im Web suchen`, hint: 'Google', ico: 'search', run: () => invoke('launch', { target: 'https://www.google.com/search?q=' + encodeURIComponent(raw), args: '' }) },
   ];
+  if (prevSel) { const j = results.findIndex((r) => r.label === prevSel.label && r.hint === prevSel.hint); if (j >= 0) selIdx = j; }
   selIdx = Math.min(selIdx, results.length - 1);
   box.hidden = false;
   box.innerHTML = results.map((r, i) => `<button class="${i === selIdx ? 'sel' : ''}" data-r="${i}">${icon(r.ico)} ${esc(r.label)}<small>${r.hint}</small></button>`).join('')
     + (fileQ !== q && q.length >= 2 ? '<div class="sr-note">Dateien werden gesucht …</div>' : '');
-  box.querySelectorAll('[data-r]').forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); runResult(+b.dataset.r); }));
+  // Nur die linke Maustaste startet einen Treffer (Rechts- oder Mittelklick nicht)
+  box.querySelectorAll('[data-r]').forEach((b) => (b.onmousedown = (e) => { if (e.button !== 0) return; e.preventDefault(); runResult(+b.dataset.r); }));
+  box.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   // Dateien (Desktop, Dokumente, Downloads, Bilder …) etwas verzoegert suchen
   if (fileQ !== q && q.length >= 2) {
     clearTimeout(fileTimer);
     fileTimer = setTimeout(async () => {
       const hits = (await invoke('search_files', { query: q }).catch(() => [])) || [];
-      if ($('#search').value.trim().toLowerCase() === q) { fileHits = hits; fileQ = q; renderSearch(); }
+      // Feld inzwischen verlassen: Treffer merken, aber die geschlossene Liste nicht wieder aufklappen
+      if ($('#search').value.trim().toLowerCase() === q) { fileHits = hits; fileQ = q; if (document.activeElement === $('#search')) renderSearch(); }
     }, 250);
   }
 }
 function runResult(i) {
   results[i]?.run();
   $('#search').value = ''; $('#search').blur(); renderSearch();
+}
+// Offener Dialog (Einstellungen, Name, Bild, Wecker, Jarvis) oder Mini-Modus
+const overlayOpen = () => document.body.classList.contains('mini') || !!document.querySelector('.modal:not([hidden]), .lightbox, .alarm-pop, .jv-ov.show');
+
+// Fokus ueber ein Neuzeichnen retten: Termin-Feld nach Enter, „+“ einer Gewohnheit, Monat vor/zurueck,
+// Seiten-Tab, Profil-Knopf … (sonst landet er auf BODY, und Tab beginnt wieder oben)
+// Lounge: nur die Karten und eingebetteten Widgets, nicht die Spielreihe (dort zaehlt die Auswahl, nicht der Fokus)
+let lastFocus = null;
+function rememberFocus(el) {
+  const host = el.closest?.('.card, #nav, #profileBar, #rightbar, .lg-card, .lg-embed');
+  if (!host || el === host) { lastFocus = null; return; }
+  const sig = el.tagName.toLowerCase() + [...el.attributes]
+    .filter((a) => /^(data-[\w-]+|name|type|placeholder)$/.test(a.name) && a.name !== 'data-err')
+    .map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+  // Ohne erkennbares Merkmal (nur „button“) lieber nichts raten
+  lastFocus = /\[/.test(sig) || /^(input|textarea|select)$/.test(sig) ? { el, host, sig } : null;
+}
+function restoreFocus() {
+  const f = lastFocus;
+  if (!f || document.activeElement !== document.body || f.el.isConnected || !f.host.isConnected || overlayOpen()) return;
+  const el = f.host.querySelector(f.sig);
+  if (el && !el.closest('[hidden]')) el.focus({ preventScroll: true });
 }
 
 // Sprachbefehl: "Öffne Spotify", "Starte League", "Suche nach Wetter morgen", "Profil Arbeit"
@@ -476,7 +582,7 @@ async function voice() {
   const btn = $('#micBtn');
   listening = true; btn.classList.add('rec'); toast('Ich höre zu … sag z. B. „Öffne Spotify“');
   try {
-    let text = (await invoke('voice_listen')).trim().replace(/[.!?]$/, '');
+    let text = (await listenOnce()).trim().replace(/[.!?]$/, '');
     if (!text) { toast('Nichts verstanden, bitte nochmal'); return; }
     const m = text.match(/^(?:öffne|starte|start|open|zeige|zeig)\s+(.+)$/i);
     const web = text.match(/^(?:suche nach|suche|google|such nach)\s+(.+)$/i);
@@ -486,6 +592,8 @@ async function voice() {
       const p = settings.profiles.find((x) => x.name.toLowerCase() === prof[1].toLowerCase());
       if (p) { showPage('home'); switchProfile(p.id); return; }
     }
+    // Waehrend des Zuhoerens geoeffneter Dialog: die Suche dahinter nicht aufklappen
+    if (overlayOpen()) { toast('„' + text + '“: erst den Dialog schließen'); return; }
     const s = $('#search');
     s.value = m ? m[1] : text; selIdx = 0; s.focus(); renderSearch();
     if (m && results.length > 1 && results[0].hint !== 'Google') { toast('„' + text + '“'); runResult(0); }
@@ -494,7 +602,7 @@ async function voice() {
     toast(err.includes('PRIVACY') ? 'Bitte in Windows „Online-Spracherkennung“ einschalten (Einstellungen → Datenschutz → Spracherkennung).'
       : err.includes('MIC') ? 'Kein Mikrofon-Zugriff. Windows-Einstellungen → Datenschutz → Mikrofon → „Desktop-Apps Zugriff erlauben“.'
       : err.includes('LANG') ? 'Für deine Windows-Sprache ist keine Spracherkennung installiert.' : 'Spracherkennung fehlgeschlagen: ' + err, true);
-    if (err.includes('PRIVACY')) invoke('launch', { target: 'ms-settings:privacy-speech', args: '' });
+    if (err.includes('PRIVACY')) invoke('launch', { target: 'ms-settings:privacy-speech', args: '' }).catch(() => {});
   } finally { listening = false; btn.classList.remove('rec'); }
 }
 
@@ -507,7 +615,14 @@ function editName() {
     <input class="input" maxlength="24" placeholder="Dein Name" value="${esc(settings.name)}" autofocus data-nm>
     ${settings.name ? '' : `<p style="margin-top:12px">Und wo wohnst du ungefähr? Dann stimmt das Wetter.</p><input class="input" maxlength="60" placeholder="Deine Stadt (z. B. Stuttgart)" data-city>`}
     <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><button class="btn primary" type="submit">${icon('check')} Speichern</button><button class="btn" type="button" data-skip>${settings.name ? 'Abbrechen' : 'Später'}</button></div></form>`;
-  const done = () => { el.remove(); localStorage.setItem('homescreen.welcomed', '1'); };
+  const back = document.activeElement;
+  // Esc schliesst den Dialog (nur den obersten, z. B. nicht unter einem Wecker)
+  const onKey = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.alarm-pop')].pop() === el) { e.preventDefault(); e.stopPropagation(); done(); } };
+  const done = () => {
+    el.remove(); document.removeEventListener('keydown', onKey, true); syncInert();
+    localStorage.setItem('homescreen.welcomed', '1');
+    if (back?.isConnected && back !== document.body && !back.closest('[inert]')) back.focus({ preventScroll: true });
+  };
   el.querySelector('form').onsubmit = async (e) => {
     e.preventDefault();
     settings.name = el.querySelector('[data-nm]').value.trim();
@@ -523,8 +638,10 @@ function editName() {
     done();
   };
   el.querySelector('[data-skip]').onclick = done;
+  document.addEventListener('keydown', onKey, true);
   document.body.appendChild(el);
-  setTimeout(() => el.querySelector('input').focus(), 50);
+  syncInert(); // App dahinter sperren: Tab bleibt im Dialog
+  setTimeout(() => el.isConnected && el.querySelector('input').focus(), 50);
 }
 
 // ---------------------------------------------------------------- Spiele per Datei-Drop hinzufuegen
@@ -551,6 +668,15 @@ function addDroppedFiles(paths) {
     window.dispatchEvent(new Event('games-changed'));
     toast(added === 1 ? 'Spiel hinzugefügt' : `${added} Spiele hinzugefügt`);
   } else toast('Bitte eine Verknüpfung oder .exe-Datei ablegen', true);
+}
+
+// Vollbild-Knopf: Symbol, Tooltip und Vorlesetext (auch wenn Einstellungen oder Jarvis umschalten)
+function drawFs() {
+  const b = $('#fsBtn');
+  const t = settings.fullscreen ? 'Als kleines Fenster anzeigen' : 'Vollbild';
+  b.innerHTML = icon(settings.fullscreen ? 'shrink' : 'maximize');
+  b.title = t;
+  b.setAttribute('aria-label', t);
 }
 
 // ---------------------------------------------------------------- Start
@@ -582,7 +708,7 @@ function init() {
       const score = (n) => { const x = N(n); if (!x) return 0; if (x === q) return 100; if (x.startsWith(q) || q.startsWith(x)) return 85 - Math.abs(x.length - q.length) / 10; if (x.includes(q)) return 70; const d = lev(x, q); const r = 1 - d / Math.max(x.length, q.length); return r >= 0.7 ? 60 * r : 0; };
       const cands = [
         ...settings.games.map((g) => ({ name: g.name, run: () => invoke('launch', { target: g.target, args: g.args || '' }), bonus: 3 })),
-        ...(settings.shortcuts || []).map((x) => ({ name: x.name, run: () => invoke('launch', { target: x.target, args: '' }), bonus: 2 })),
+        ...(settings.shortcuts || []).map((x) => ({ name: x.name, run: () => invoke('launch', { target: scTarget(x.target), args: '' }), bonus: 2 })),
         ...(window.__apps || []).map((a) => ({ name: a.name, run: () => invoke('launch', { target: a.path, args: '' }), bonus: 0 })),
       ];
       let best = null, bs = 0;
@@ -628,10 +754,6 @@ function init() {
   $('#miniBtn').onclick = () => setMini(true);
   $('#minBtn').innerHTML = icon('minus');
   $('#minBtn').onclick = () => (isApp ? invoke('minimize_window') : toast('Nur im Programm verfügbar'));
-  const drawFs = () => {
-    $('#fsBtn').innerHTML = icon(settings.fullscreen ? 'shrink' : 'maximize');
-    $('#fsBtn').title = settings.fullscreen ? 'Als kleines Fenster anzeigen' : 'Vollbild';
-  };
   drawFs();
   $('#fsBtn').onclick = () => {
     settings.fullscreen = !settings.fullscreen;
@@ -657,16 +779,25 @@ function init() {
 
   const search = $('#search');
   search.oninput = () => { selIdx = 0; renderSearch(); };
-  search.onblur = () => setTimeout(() => ($('#searchResults').hidden = true), 100);
+  search.onblur = () => setTimeout(() => { if (document.activeElement !== search) $('#searchResults').hidden = true; }, 100);
+  // Mit altem Text wieder fokussiert (Strg+K): die Liste wieder zeigen, damit Enter nichts Unsichtbares startet
+  search.onfocus = () => { if (search.value.trim() && $('#searchResults').hidden) { selIdx = 0; renderSearch(); } };
   search.onkeydown = (e) => {
     if (e.key === 'ArrowDown') { selIdx = Math.min(results.length - 1, selIdx + 1); renderSearch(); e.preventDefault(); }
     if (e.key === 'ArrowUp') { selIdx = Math.max(0, selIdx - 1); renderSearch(); e.preventDefault(); }
-    if (e.key === 'Enter') runResult(selIdx);
+    if (e.key === 'Enter') { e.preventDefault(); if ($('#searchResults').hidden) renderSearch(); else runResult(selIdx); }
     if (e.key === 'Escape') { search.value = ''; search.blur(); renderSearch(); }
   };
+  // Neu gezeichnete Bereiche (innerHTML) verlieren den Tastaturfokus: das gleiche Element im neuen Inhalt bekommt ihn zurueck
+  document.addEventListener('focusin', (e) => rememberFocus(e.target));
+  // Bewusst woanders hingeklickt: ein spaeteres Neuzeichnen holt den Fokus nicht zurueck
+  document.addEventListener('pointerdown', (e) => { if (lastFocus && !lastFocus.el.contains(e.target)) lastFocus = null; }, true);
+  new MutationObserver(restoreFocus).observe($('#app'), { childList: true, subtree: true });
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); search.focus(); }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); voice(); }
+    if (keysInjected()) return; // eigene Discord-Tasten (send_keys) loesen keine Homescreen-Kuerzel aus
+    // Nicht aus offenen Dialogen (Name, Bild, Wecker …) heraus in die Suche dahinter springen
+    if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!overlayOpen()) search.focus(); }
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (!overlayOpen()) voice(); }
   });
 
   on('stats', renderRing);
@@ -677,6 +808,7 @@ function init() {
   on('media', () => {
     const m = state.media; const key = m ? `${m.title}|${m.artist}|${m.playing}` : '';
     if (key !== lastMediaKey) { lastMediaKey = key; renderRight(); }
+    syncCover();
   });
   window.addEventListener('events-changed', () => { renderHero(); renderRight(); });
 
@@ -693,7 +825,8 @@ function init() {
     invoke('set_shortcut', { accelerator: settings.shortcut }).catch((e) => toast(String(e), true));
     (async () => {
       if (settings.monitor != null) await invoke('move_to_monitor', { index: settings.monitor }).catch(() => {});
-      if (!settings.fullscreen) invoke('set_fullscreen', { fullscreen: false });
+      // Beide Richtungen: nach Zuruecksetzen oder Import (Neuladen) passt das Fenster sonst nicht zur Einstellung
+      invoke('set_fullscreen', { fullscreen: !!settings.fullscreen });
     })();
     listen('open-settings', () => openSettingsModal('general'));
     onFileDrop(addDroppedFiles);
@@ -734,16 +867,19 @@ export async function checkForUpdate(manual) {
 window.__checkForUpdate = checkForUpdate;
 
 function onChange(key) {
+  if (key === 'accentFromCover') syncCover();
   if (['accent', 'background', 'glass', 'scale', 'rightbar', 'theme', 'perf'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
   if (['effect', 'effectAmount', 'snowCaps'].includes(key)) { applyEffect(); renderHero(); }
-  if (key === 'layout') renderGrid();
+  if (key === 'layout') { renderGrid(); renderEditHint(); }
   if (key === 'shell' || key === 'design') { applyShell(); renderGrid(); renderNav(); setTimeout(applyEffect, 50); }
   if (key === 'pro') applyShell();
-  if (key === 'profiles') { if (!settings.profiles.find((p) => p.id === settings.activeProfile)) { settings.activeProfile = settings.profiles[0].id; settings.layout = settings.profiles[0].layout; saveSettings('layout'); } renderProfiles(); renderGrid(); lastAuto = null; checkAutoProfile(true); }
+  if (key === 'profiles') { if (!settings.profiles.find((p) => p.id === settings.activeProfile)) { settings.activeProfile = settings.profiles[0].id; settings.layout = settings.profiles[0].layout; saveSettings('layout'); } renderProfiles(); renderGrid(); renderEditHint(); }
+  // Nur das Einschalten der Automatik wechselt sofort zum Uhrzeit-Profil, nicht jede Profil-Aenderung
+  if (key === 'profileAuto') { renderProfiles(); lastAuto = null; checkAutoProfile(true); }
   if (key === 'name' || key === 'brand') { renderUser(); renderHero(); }
   if (key === 'showSeconds') renderHero();
   if (key === 'bg') applyBackground();
-  if (key === 'fullscreen') { invoke('set_fullscreen', { fullscreen: settings.fullscreen }); $('#fsBtn').innerHTML = icon(settings.fullscreen ? 'shrink' : 'maximize'); }
+  if (key === 'fullscreen') { invoke('set_fullscreen', { fullscreen: settings.fullscreen }); drawFs(); }
 }
 
 init();

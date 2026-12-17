@@ -4,10 +4,10 @@
 import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, todos, saveTodos, logTodo, notes, playtime } from './store.js';
-import { state, on, eventsOn, dayKey, pad, mediaControl, pollAudio } from './data.js';
-import { weatherInfo, esc, isoWeek, WIDGET_IMPL } from './widgets.js';
+import { state, on, eventsOn, dayKey, pad, mediaControl, pollAudio, playEntries } from './data.js';
+import { weatherInfo, esc, firstChar, isoWeek, WIDGET_IMPL } from './widgets.js';
 import { tileArt } from './gameicons.js';
-import { openSettings, toast } from './ui.js';
+import { openSettings, toast, launchFailed } from './ui.js';
 import { setFocus } from './focus.js';
 import { prettyKey } from './settings.js';
 import * as D14 from './data14.js';
@@ -18,18 +18,20 @@ import { habitStreak } from './widgets3.js';
 
 const $ = (s) => document.querySelector(s);
 let offs = [], timers = [], sel = 0, tab = 'games', tabCleanup = null, sceneKey = '', shots = { n: 0, at: 0 };
+// Enter ohne Fokus (BODY) startet nur, wenn zuletzt die Spiele-Reihe benutzt wurde
+let armed = false;
 const CANDLE_KEY = 'homescreen.pro.candles';
 const SHOTS_KEY = 'homescreen.pro.shotsSeen';
 
 const fmtDur = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
-const sumDay = (k) => Object.values(playtime[k] || {}).reduce((a, b) => a + b, 0);
+const sumDay = (k) => playEntries(playtime[k]).reduce((a, [, b]) => a + b, 0);
 function weekPlay() { let s = 0; for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); s += sumDay(dayKey(d)); } return s; }
 const todayPlay = (id) => playtime[dayKey(new Date())]?.[id] || 0;
 
 function countdown(now) {
   const y = now.getFullYear();
   const today = new Date(y, now.getMonth(), now.getDate());
-  for (const [d, n] of [[new Date(y, 11, 24), 'Heiligabend'], [new Date(y, 11, 31), 'Silvester'], [new Date(y + 1, 0, 1), 'Neujahr']]) {
+  for (const [d, n] of [[new Date(y, 0, 1), 'Neujahr'], [new Date(y, 11, 24), 'Heiligabend'], [new Date(y, 11, 31), 'Silvester'], [new Date(y + 1, 0, 1), 'Neujahr']]) {
     const days = Math.round((d - today) / 86400000);
     if (days === 0) return `heute ist ${n}`;
     if (days > 0 && days <= 30) return `noch ${days} ${days === 1 ? 'Tag' : 'Tage'} bis ${n}`;
@@ -92,8 +94,11 @@ export function startLounge(launchGame) {
   host.querySelector('.lg-head').addEventListener('click', (e) => { if (e.target.closest('.pro-cake')) window.dispatchEvent(new Event('pro-candles')); });
   loadShots(() => safe(draw.tabs));
   timers.push(setInterval(() => loadShots(() => safe(draw.tabs)), 15 * 60 * 1000));
-  win('games-changed', () => safe(draw.stage)); win('todos-changed', () => safe(draw.today)); win('events-changed', () => { safe(draw.today); safe(draw.head); });
+  win('games-changed', () => safe(draw.stage)); win('todos-changed', () => safe(draw.today)); win('habits-changed', () => safe(draw.today)); win('events-changed', () => { safe(draw.today); safe(draw.head); });
   win('keydown', (e) => onKey(e, launchGame));
+  const arm = (e) => { armed = !!e.target.closest?.('#lounge .lg-stage'); };
+  win('pointerdown', arm);
+  document.addEventListener('focusin', arm); offs.push(() => document.removeEventListener('focusin', arm));
   timers.push(setInterval(() => { safe(draw.head); }, 1000));
   timers.push(setInterval(() => { if (state.media?.playing) safe(draw.music); }, 1000));
   pollAudio?.();
@@ -179,6 +184,22 @@ function gameSub(g) {
   if (/valorant/.test(txt) && state.valorant?.rank) parts.push(`${state.valorant.rank.name}`);
   return parts.join(' · ') || 'Bereit';
 }
+// Senkrechtes Mausrad scrollt die Spiele-Reihe waagerecht, solange sie noch weiter kann
+function wheelScrollX(el) {
+  el.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    const max = el.scrollWidth - el.clientWidth;
+    if (max <= 0 || (e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max - 1)) return;
+    e.preventDefault();
+    el.scrollBy({ left: e.deltaY, behavior: 'auto' });
+  }, { passive: false });
+}
+// Auswahl sichtbar halten; beim letzten Spiel ganz ans Ende, damit die Kachel „Spiel“ mit zu sehen ist
+function showSel(h) {
+  const row = h.querySelector('.lg-row');
+  if (row && sel === settings.games.length - 1) row.scrollLeft = row.scrollWidth;
+  else h.querySelector('.lg-game.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+}
 function drawStage(h, launchGame) {
   const st = h.querySelector('.lg-stage');
   tabCleanup?.(); tabCleanup = null;
@@ -199,18 +220,19 @@ function drawStage(h, launchGame) {
       <span class="lg-name">${esc(g.name)}</span>
       ${i === sel ? `<span class="lg-sub">${esc(gameSub(g))}</span><span class="lg-play" data-play>${icon('play')} Spielen</span>` : ''}
     </button>`).join('')}<button class="lg-game lg-add" data-add>${icon('plus')}<span class="lg-name">Spiel</span></button></div>`;
+  wheelScrollX(st.querySelector('.lg-row'));
   st.querySelectorAll('[data-i]').forEach((b) => {
     b.onclick = (e) => {
       const i = +b.dataset.i;
       if (i === sel || e.target.closest('[data-play]')) return launchGame(settings.games[i]);
       sel = i; drawStage(h, launchGame);
-      st.querySelector('.lg-game.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      showSel(h);
     };
   });
   st.querySelector('[data-add]').onclick = () => openSettings('games');
 }
 function onKey(e, launchGame) {
-  if ($('#page-home').hidden || !$('#settings').hidden || document.querySelector('.alarm-pop')) return;
+  if ($('#page-home').hidden || !$('#settings').hidden || document.querySelector('.alarm-pop, .lightbox, .jv-ov.show')) return;
   const a = document.activeElement;
   if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return;
   if (e.ctrlKey || e.altKey || e.metaKey || tab !== 'games') return;
@@ -220,10 +242,19 @@ function onKey(e, launchGame) {
   if (e.key === 'ArrowRight') { sel = (sel + 1) % n; e.preventDefault(); }
   else if (e.key === 'ArrowLeft') { sel = (sel - 1 + n) % n; e.preventDefault(); }
   else if (/^[1-9]$/.test(e.key) && +e.key <= n) sel = +e.key - 1;
-  else if (e.key === 'Enter') { e.preventDefault(); return launchGame(settings.games[sel]); }
+  else if (e.key === 'Enter') {
+    // Ein fokussierter Knopf (Reiter, Musik, Wuensche …) behaelt sein eigenes Enter
+    const g = a?.closest?.('.lg-game[data-i]');
+    if (a && a !== document.body && !g) return;
+    if ((!a || a === document.body) && !armed) return;
+    e.preventDefault();
+    if (!e.repeat) launchGame(settings.games[g ? +g.dataset.i : sel]);
+    return;
+  }
   else return;
+  armed = true;
   drawStage(h, launchGame);
-  h.querySelector('.lg-game.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  showSel(h);
 }
 
 // ---------------------------------------------------------------- Karten
@@ -290,7 +321,8 @@ function drawToday(c) {
   c.innerHTML = html;
   c.querySelectorAll('[data-t]').forEach((x) => (x.onchange = () => {
     const t = todos.find((y) => y.id === x.dataset.t); if (!t) return;
-    t.done = x.checked; t.doneAt = x.checked ? Date.now() : null; logTodo(x.checked); saveTodos();
+    const prevAt = t.doneAt;
+    t.done = x.checked; t.doneAt = x.checked ? Date.now() : null; logTodo(x.checked, x.checked ? t.doneAt : prevAt); saveTodos();
     window.dispatchEvent(new Event('todos-changed'));
   }));
   const nb = c.querySelector('[data-note]');
@@ -328,7 +360,7 @@ function drawRanked(c) {
   if (p) html += `<button class="lg-link" data-url="${esc(p.url)}">${icon('news')} ${esc(p.title.replace(/^League of Legends\s*[–-]\s*/i, ''))} <small>${p.date ? new Date(p.date).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' }) : ''}</small></button>`;
   c.innerHTML = html;
   const nu = c.querySelector('[data-url]');
-  if (nu) nu.onclick = () => invoke('launch', { target: nu.dataset.url, args: '' });
+  if (nu) nu.onclick = () => invoke('launch', { target: nu.dataset.url, args: '' }).catch((e) => launchFailed('Die Patch-Notes', e));
 }
 
 function drawWishes(c) {
@@ -336,7 +368,7 @@ function drawWishes(c) {
   let html = `<div class="lg-ct"><b>Glückwünsche</b><small>Freunde${W.length ? ` · ${W.length} neu` : ''}</small></div>`;
   if (!W.length && !friendsActive()) html += `<div class="lg-empty">Richte unter Einstellungen → Freunde den Gruppen-Code ein. Dann sehen deine Freunde in der App, dass du Geburtstag hast, und ihre Glückwünsche landen hier.</div>`;
   else if (!W.length) html += `<div class="lg-empty">Noch keine Glückwünsche. Deine Freunde sehen in ihrer App, dass du heute Geburtstag hast.</div>`;
-  else html += `<div class="lg-wish">${W.slice(0, 4).map((x, i) => `<span class="lg-av">${esc(x.n[0] || '?')}</span><b>${esc(x.n)}</b><small>${new Date(x.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</small><span class="lg-wt">${esc(x.w)}</span><button class="lg-rep" data-rep="${i}">Antworten</button>`).join('')}</div>`;
+  else html += `<div class="lg-wish">${W.slice(0, 4).map((x, i) => `<span class="lg-av">${esc(firstChar(x.n) || '?')}</span><b>${esc(x.n)}</b><small>${new Date(x.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</small><span class="lg-wt">${esc(x.w)}</span><button class="lg-rep" data-rep="${i}">Antworten</button>`).join('')}</div>`;
   c.innerHTML = html;
   c.querySelectorAll('[data-rep]').forEach((b) => (b.onclick = () => {
     const x = W[+b.dataset.rep];
@@ -352,16 +384,16 @@ function drawDiscord(c) {
   const srv = dc.server && !dc.error ? dc.server : null;
   const mem = srv ? (srv.members || []) : [];
   let html = `<div class="lg-ct"><b>${esc(srv?.name || 'Discord')}</b><small>${srv ? `Discord · ${srv.presence_count ?? mem.length} online` : dc.running ? 'läuft' : 'geschlossen'}</small></div>`;
-  if (srv) html += `<div class="lg-mem">${mem.slice(0, 4).map((m) => `<div><span class="lg-av">${m.avatar_url ? `<img src="${esc(m.avatar_url)}" alt="">` : esc((m.username || '?')[0])}<i class="${m.status === 'online' ? 'on' : m.status === 'idle' ? 'idle' : 'dnd'}"></i></span><span>${esc(m.username)}</span><small>${esc(m.game?.name || (m.status === 'idle' ? 'abwesend' : ''))}</small></div>`).join('') || '<div class="lg-empty">Niemand online</div>'}</div>`;
+  if (srv) html += `<div class="lg-mem">${mem.slice(0, 4).map((m) => `<div><span class="lg-av">${m.avatar_url ? `<img src="${esc(m.avatar_url)}" alt="">` : esc(firstChar(m.username || '?'))}<i class="${m.status === 'online' ? 'on' : m.status === 'idle' ? 'idle' : 'dnd'}"></i></span><span>${esc(m.username)}</span><small>${esc(m.game?.name || (m.status === 'idle' ? 'abwesend' : ''))}</small></div>`).join('') || '<div class="lg-empty">Niemand online</div>'}</div>`;
   else html += `<div class="lg-empty">${settings.discordServer ? esc(dc.error || 'Server wird geladen …') : 'Trag unter Einstellungen → Discord deine Server-ID ein, dann siehst du hier, wer online ist.'}</div>`;
   const live = state.streams.filter((s) => s.live).slice(0, 3);
-  if (live.length) html += `<div class="lg-sub2">Live ${live.length}</div><div class="lg-mem">${live.map((s) => `<div class="lg-stream" data-url="${esc(s.url)}"><span class="lg-av">${esc((s.name || '?')[0])}</span><span>${esc(s.name)}</span><small>${esc(s.game || '')}</small>${s.viewers ? `<small class="mono">${Number(s.viewers).toLocaleString('de-DE')}</small>` : ''}</div>`).join('')}</div>`;
+  if (live.length) html += `<div class="lg-sub2">Live ${live.length}</div><div class="lg-mem">${live.map((s) => `<div class="lg-stream" data-url="${esc(s.url)}"><span class="lg-av">${esc(firstChar(s.name || '?'))}</span><span>${esc(s.name)}</span><small>${esc(s.game || '')}</small>${s.viewers ? `<small class="mono">${Number(s.viewers).toLocaleString('de-DE')}</small>` : ''}</div>`).join('')}</div>`;
   const inv = srv?.instant_invite && /^https:\/\/discord\.(com|gg)\//.test(srv.instant_invite) ? srv.instant_invite : '';
   html += inv ? `<button class="lg-link" data-inv="${esc(inv)}">Sprachkanal beitreten ${icon('chevR')}</button>` : `<button class="lg-link" data-open>Discord öffnen ${icon('chevR')}</button>`;
   c.innerHTML = html;
-  const ib = c.querySelector('[data-inv]'); if (ib) ib.onclick = () => invoke('launch', { target: ib.dataset.inv, args: '' });
+  const ib = c.querySelector('[data-inv]'); if (ib) ib.onclick = () => invoke('launch', { target: ib.dataset.inv, args: '' }).catch((e) => launchFailed('Die Einladung', e));
   const ob = c.querySelector('[data-open]'); if (ob) ob.onclick = () => invoke('launch', { target: 'discord://', args: '' }).catch(() => toast('Discord konnte nicht geöffnet werden', true));
-  c.querySelectorAll('.lg-stream').forEach((s) => (s.onclick = () => invoke('launch', { target: s.dataset.url, args: '' })));
+  c.querySelectorAll('.lg-stream').forEach((s) => (s.onclick = () => invoke('launch', { target: s.dataset.url, args: '' }).catch((e) => launchFailed('Der Stream', e))));
 }
 
 // ---------------------------------------------------------------- Statusleiste und Kopfleiste

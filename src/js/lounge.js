@@ -3,27 +3,24 @@
 // Nutzt nur vorhandene Daten (Musik, Wetter, Termine, Rang, Discord, Streams).
 import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
-import { settings, saveSettings, todos, saveTodos, logTodo, notes, playtime } from './store.js';
+import { settings, todos, saveTodos, logTodo, notes, playtime, habits } from './store.js';
 import { state, on, eventsOn, dayKey, pad, mediaControl, pollAudio, playEntries } from './data.js';
-import { weatherInfo, esc, firstChar, isoWeek, WIDGET_IMPL } from './widgets.js';
+import { weatherInfo, firstChar, isoWeek, WIDGET_IMPL } from './widgets.js';
 import { tileArt } from './gameicons.js';
-import { openSettings, toast, launchFailed } from './ui.js';
+import { openSettings, toast, launchFailed, prettyKey, esc } from './ui.js';
 import { setFocus } from './focus.js';
-import { prettyKey } from './settings.js';
 import * as D14 from './data14.js';
 import { isPro, season, sceneFor, gameArt, yearStats, fmtH } from './pro.js';
 import { feed, isFresh, sendWish, friendsActive } from './friends.js';
-import { habits } from './store.js';
 import { habitStreak } from './widgets3.js';
 
 const $ = (s) => document.querySelector(s);
-let offs = [], timers = [], sel = 0, tab = 'games', tabCleanup = null, sceneKey = '', shots = { n: 0, at: 0 };
+let offs = [], timers = [], sel = 0, tab = 'games', tabCleanup = null, sceneKey = '', shots = { n: 0 };
 // Enter ohne Fokus (BODY) startet nur, wenn zuletzt die Spiele-Reihe benutzt wurde
 let armed = false;
 const CANDLE_KEY = 'homescreen.pro.candles';
 const SHOTS_KEY = 'homescreen.pro.shotsSeen';
 
-const fmtDur = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
 const sumDay = (k) => playEntries(playtime[k]).reduce((a, [, b]) => a + b, 0);
 function weekPlay() { let s = 0; for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); s += sumDay(dayKey(d)); } return s; }
 const todayPlay = (id) => playtime[dayKey(new Date())]?.[id] || 0;
@@ -71,7 +68,7 @@ export function startLounge(launchGame) {
   const C = (n) => host.querySelector(`[data-c="${n}"]`);
   const draw = {
     head: () => drawHead(host),
-    tabs: () => drawTabs(host, () => { draw.stage(); }),
+    tabs: () => drawTabs(host, draw.stage),
     stage: () => drawStage(host, launchGame),
     music: () => drawMusic(C('music')),
     today: () => drawToday(C('today')),
@@ -101,7 +98,7 @@ export function startLounge(launchGame) {
   document.addEventListener('focusin', arm); offs.push(() => document.removeEventListener('focusin', arm));
   timers.push(setInterval(() => { safe(draw.head); }, 1000));
   timers.push(setInterval(() => { if (state.media?.playing) safe(draw.music); }, 1000));
-  pollAudio?.();
+  pollAudio();
 }
 
 export function stopLounge() {
@@ -127,7 +124,7 @@ function drawHead(h) {
     const out = localStorage.getItem(CANDLE_KEY) === dayKey(n);
     const S = sceneFor(se, n, { candlesOut: out });
     if (S.big) dateTxt = `<b class="lg-big">${S.big}</b><small>${dLine}</small>`;
-    else dateTxt = `<b>${dLine}</b>${(se === 'advent' ? cd : S.sub || cd) ? `<small>${se === 'advent' ? cd : S.sub || cd}</small>` : ''}`;
+    else { const sub = se === 'advent' ? cd : S.sub || cd; dateTxt = `<b>${dLine}</b>${sub ? `<small>${sub}</small>` : ''}`; }
     const key = `${se}|${out}|${S.extra || ''}|${n.getHours()}`;
     if (key !== sceneKey) {
       sceneKey = key;
@@ -150,7 +147,7 @@ function drawTabs(h, onSwitch) {
     <button data-t="gallery" class="${tab === 'gallery' ? 'on' : ''}">Screenshots${shots.n ? ` <em class="lg-cnt">${shots.n} neu</em>` : ''}</button>
     <button data-t="streams" class="${tab === 'streams' ? 'on' : ''}">Streams${live ? ` <em>${live} live</em>` : ''}</button>
     ${tab === 'spotify' ? '<button data-t="spotify" class="on">Playlists</button>' : ''}
-    <span class="lg-hint">${w ? `${fmtDur(w)} diese Woche` : ''}${tab === 'games' ? ' <kbd>←</kbd><kbd>→</kbd> wählen <kbd>↵</kbd> starten' : ''}</span>`;
+    <span class="lg-hint">${w ? `${fmtH(w)} diese Woche` : ''}${tab === 'games' ? ' <kbd>←</kbd><kbd>→</kbd> wählen <kbd>↵</kbd> starten' : ''}</span>`;
   h.querySelectorAll('.lg-tabs [data-t]').forEach((b) => (b.onclick = () => { tab = b.dataset.t; if (tab === 'gallery') { localStorage.setItem(SHOTS_KEY, String(Date.now())); shots.n = 0; } drawTabs(h, onSwitch); onSwitch(); }));
 }
 
@@ -159,8 +156,8 @@ async function loadShots(done) {
     const items = (await invoke('list_media', { extra: settings.gallery.dirs, steamDir: settings.steam.dir || null, limit: 120 })) || [];
     let seen = +localStorage.getItem(SHOTS_KEY) || 0;
     if (!seen) { seen = Date.now(); localStorage.setItem(SHOTS_KEY, String(seen)); }
-    shots = { n: items.filter((m) => (m.modified || 0) > seen).length, at: Date.now() };
-  } catch { shots = { n: 0, at: Date.now() }; }
+    shots = { n: items.filter((m) => (m.modified || 0) > seen).length };
+  } catch { shots = { n: 0 }; }
   done();
 }
 function friendPlaying(g) {
@@ -176,7 +173,7 @@ function friendPlaying(g) {
 function gameSub(g) {
   const parts = [];
   const t = todayPlay(g.id);
-  if (t) parts.push(`${fmtDur(t)} heute`);
+  if (t) parts.push(`${fmtH(t)} heute`);
   if (state.running[g.id]) parts.push('läuft gerade');
   const fp = friendPlaying(g); if (fp) parts.push(fp);
   const txt = `${g.name} ${g.args || ''}`.toLowerCase();
@@ -269,12 +266,13 @@ function drawMusic(c) {
   const pct = m.duration ? Math.min(100, (pos / m.duration) * 100) : 0;
   const t = (s) => `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
   const vol = a ? Math.round(a.volume * 100) : null;
-  if (c.dataset.key === `${m.title}|${m.artist}|${m.playing}|${m.thumbnail ? 1 : 0}|${vol}`) {
+  const key = `${m.title}|${m.artist}|${m.playing}|${m.thumbnail ? 1 : 0}|${vol}`;
+  if (c.dataset.key === key) {
     c.querySelector('.lg-prog i').style.width = pct + '%';
     c.querySelector('.lg-pos').textContent = t(pos);
     return;
   }
-  c.dataset.key = `${m.title}|${m.artist}|${m.playing}|${m.thumbnail ? 1 : 0}|${vol}`;
+  c.dataset.key = key;
   c.innerHTML = `<div class="lg-ct"><b>Läuft gerade</b><small>${esc(String(m.app || '').replace(/\.exe$/i, ''))}</small></div>
     <div class="lg-music"><div class="lg-cover" ${m.thumbnail ? `style="background-image:url('${m.thumbnail}')"` : ''}>${m.thumbnail ? '' : icon('music')}</div>
       <div class="lg-mtxt"><b>${esc(m.title)}</b><small>${esc([m.artist, m.album].filter(Boolean).join(' · '))}</small>
@@ -351,9 +349,9 @@ function drawRanked(c) {
       <div class="lg-maps">${(V.matches || []).slice(0, 5).map((m) => `<div><i class="${m.won === true ? 'w' : m.won === false ? 'l' : ''}"></i><small>${esc(m.map)}</small><small>${esc(m.score || (m.mode || ''))}</small></div>`).join('')}</div></div>`;
   }
   if (L) {
-    const e = (L.entries || []).find((x) => x.queueType === 'RANKED_SOLO_5x5') || (L.entries || [])[0];
+    const e = D14.soloEntry(L);
     const lolId = settings.games.find((g) => /league/i.test(g.name + g.args))?.id;
-    html += `<div class="lg-rk"><small>League of Legends</small><b>${e ? `${D14.TIER_DE[e.tier] || e.tier} ${e.rank || ''} · ${e.leaguePoints} LP` : 'Ohne Rang'}</b>${lolId && todayPlay(lolId) ? `<span>LoL heute ${fmtDur(todayPlay(lolId))}</span>` : ''}</div>`;
+    html += `<div class="lg-rk"><small>League of Legends</small><b>${e ? `${D14.TIER_DE[e.tier] || e.tier} ${e.rank || ''} · ${e.leaguePoints} LP` : 'Ohne Rang'}</b>${lolId && todayPlay(lolId) ? `<span>LoL heute ${fmtH(todayPlay(lolId))}</span>` : ''}</div>`;
   }
   if (!V && !L) html += `<div class="lg-empty">Verbinde League (Client öffnen) oder Valorant (Einstellungen → Valorant), dann steht hier dein Rang.</div>`;
   const p = state.lolnews?.patch;
@@ -427,7 +425,7 @@ async function quick(q) {
   if (q === 'focus') setFocus(!state.focus);
   if (q === 'layout') openSettings('design');
   if (q === 'mini') window.__setMini?.(true);
-  if (q === 'lock') invoke('launch', { target: 'rundll32.exe', args: 'user32.dll,LockWorkStation' }).catch(() => toast('Sperren nicht möglich', true));
+  if (q === 'lock') invoke('power', { action: 'lock' }).catch(() => toast('Sperren nicht möglich', true));
   if (q === 'hide') { if (isApp) invoke('hide_window'); else toast('Nur im Programm verfügbar'); }
 }
 function drawTop(el) {

@@ -3,12 +3,11 @@ import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, todos, saveTodos, logTodo, playtime, alarms, saveAlarms, uid } from './store.js';
 import { state, on, loadLeague, loadStreams, pollAudio, dayKey, pad, profileUrl, playEntries } from './data.js';
-import { toast, openSettings, syncInert, launchFailed } from './ui.js';
-import { esc } from './widgets.js';
+import { toast, openSettings, syncInert, launchFailed, esc } from './ui.js';
 import { setFocus } from './focus.js';
+import { TIER_DE } from './data14.js';
 
 const QUEUES = { 420: 'Solo/Duo', 440: 'Flex', 400: 'Normal', 430: 'Normal', 490: 'Quickplay', 450: 'ARAM', 1700: 'Arena', 1900: 'URF', 900: 'ARURF', 1020: 'One for All' };
-const TIERS = { IRON: 'Eisen', BRONZE: 'Bronze', SILVER: 'Silber', GOLD: 'Gold', PLATINUM: 'Platin', EMERALD: 'Smaragd', DIAMOND: 'Diamant', MASTER: 'Meister', GRANDMASTER: 'Großmeister', CHALLENGER: 'Herausforderer' };
 const TIER_COLORS = { IRON: '#6b6b6b', BRONZE: '#a0623b', SILVER: '#9fb3c8', GOLD: '#e5b54a', PLATINUM: '#3fb6a8', EMERALD: '#2fbf71', DIAMOND: '#6f8cff', MASTER: '#b05cf0', GRANDMASTER: '#e5484d', CHALLENGER: '#f4c874' };
 
 function ago(ts) {
@@ -149,8 +148,8 @@ export const WIDGETS2 = {
         const solo = L.entries.find((e) => e.queueType === 'RANKED_SOLO_5x5');
         const flex = L.entries.find((e) => e.queueType === 'RANKED_FLEX_SR');
         const rank = (e, label) => e ? `<div class="lol-rank" style="--tc:${TIER_COLORS[e.tier] || '#888'}">
-            <div class="emblem">${(TIERS[e.tier] || e.tier).slice(0, 1)}</div>
-            <div><small>${label}</small><b>${TIERS[e.tier] || e.tier} ${['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(e.tier) ? '' : e.rank}</b>
+            <div class="emblem">${(TIER_DE[e.tier] || e.tier).slice(0, 1)}</div>
+            <div><small>${label}</small><b>${TIER_DE[e.tier] || e.tier} ${['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(e.tier) ? '' : e.rank}</b>
             <span>${e.leaguePoints} LP · ${e.wins}S ${e.losses}N · <b style="color:${e.wins / (e.wins + e.losses) >= 0.5 ? 'var(--good)' : 'var(--bad)'}">${Math.round((e.wins / Math.max(1, e.wins + e.losses)) * 100)} %</b></span></div></div>`
           : `<div class="lol-rank" style="--tc:#555"><div class="emblem">–</div><div><small>${label}</small><b>Unranked</b></div></div>`;
         const wins = L.matches.filter((m) => m.win).length;
@@ -217,7 +216,7 @@ export const WIDGETS2 = {
           e.preventDefault(); const inp = e.target.querySelector('input'); const v = inp.value.trim(); if (!v) return;
           todos.unshift({ id: uid(), text: v, done: false, created: Date.now() }); saveTodos(); draw(); body.querySelector('form input').focus();
         };
-        body.querySelectorAll('[data-t]').forEach((c) => (c.onchange = () => { { const t = todos.find((x) => x.id === c.dataset.t); const prevAt = t.doneAt; t.done = c.checked; t.doneAt = c.checked ? Date.now() : null; logTodo(c.checked, c.checked ? t.doneAt : prevAt); } saveTodos(); window.dispatchEvent(new Event('todos-changed')); draw(); }));
+        body.querySelectorAll('[data-t]').forEach((c) => (c.onchange = () => { const t = todos.find((x) => x.id === c.dataset.t); const prevAt = t.doneAt; t.done = c.checked; t.doneAt = c.checked ? Date.now() : null; logTodo(c.checked, c.checked ? t.doneAt : prevAt); saveTodos(); window.dispatchEvent(new Event('todos-changed')); draw(); }));
         body.querySelectorAll('[data-del]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); const i = todos.findIndex((t) => t.id === b.dataset.del); todos.splice(i, 1); saveTodos(); draw(); }));
       };
       draw();

@@ -28,12 +28,14 @@ const saveMatches = () => { try { localStorage.setItem(MKEY, JSON.stringify(matc
 const TIERS = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'];
 const DIVS = { IV: 0, III: 1, II: 2, I: 3 };
 /** LoL-Rang als Zahl fuer das Diagramm (100 Punkte pro Division) */
-export function lolScore(e) {
+function lolScore(e) {
   const t = TIERS.indexOf(String(e.tier).toUpperCase());
   if (t < 0) return null;
   if (t >= 7) return 7 * 400 + (e.leaguePoints || 0);
   return t * 400 + (DIVS[e.rank] ?? 0) * 100 + (e.leaguePoints || 0);
 }
+// Solo/Duo-Rang, sonst der erste vorhandene
+export const soloEntry = (L) => (L.entries || []).find((e) => e.queueType === 'RANKED_SOLO_5x5') || (L.entries || [])[0];
 export const TIER_DE = { IRON: 'Eisen', BRONZE: 'Bronze', SILVER: 'Silber', GOLD: 'Gold', PLATINUM: 'Platin', EMERALD: 'Smaragd', DIAMOND: 'Diamant', MASTER: 'Meister', GRANDMASTER: 'Großmeister', CHALLENGER: 'Herausforderer' };
 
 function mergeList(list, add, key, max = 60) {
@@ -49,7 +51,7 @@ function recordLol() {
   const L = state.league;
   if (!L) return;
   const n = mergeList(matchStore.lol, (L.matches || []).map((m) => ({ t: m.end, champ: m.champ, k: m.k, d: m.d, a: m.a, win: m.win, queue: m.queue, dur: m.dur })), (m) => m.t);
-  const solo = (L.entries || []).find((e) => e.queueType === 'RANKED_SOLO_5x5') || (L.entries || [])[0];
+  const solo = soloEntry(L);
   if (solo) {
     const score = lolScore(solo);
     const last = matchStore.lolRank[0];
@@ -216,7 +218,7 @@ export function watchCards(grid) {
   grid.querySelectorAll('.card').forEach((c) => io.observe(c));
 }
 /** Soll eine Abfrage gerade laufen? (Fenster versteckt/minimiert -> nein) */
-export const visibleNow = () => !(settings.perf.pauseHidden && document.hidden);
+const visibleNow = () => !(settings.perf.pauseHidden && document.hidden);
 
 // ---------------------------------------------------------------- Start
 export function initData14() {

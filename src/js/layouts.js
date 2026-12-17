@@ -6,9 +6,9 @@ import { icon } from './icons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, todos, saveTodos, logTodo, playtime, uid } from './store.js';
 import { state, on, eventsOn, dayKey, pad, isLauncher } from './data.js';
-import { weatherInfo, esc } from './widgets.js';
+import { weatherInfo } from './widgets.js';
 import { tileArt } from './gameicons.js';
-import { toast, openSettings, launchFailed, syncInert } from './ui.js';
+import { toast, openSettings, launchFailed, syncInert, esc } from './ui.js';
 import * as D14 from './data14.js';
 import { remindersOn } from './features.js';
 import { startLounge, stopLounge } from './lounge.js';
@@ -121,7 +121,7 @@ function gameLine(g) {
   const txt = `${g.name} ${g.args || ''} ${g.process || ''}`.toLowerCase();
   if (state.running[g.id]) parts.push('<b class="good">läuft gerade</b>');
   if (/league/.test(txt) && state.league) {
-    const e = (state.league.entries || []).find((x) => x.queueType === 'RANKED_SOLO_5x5') || (state.league.entries || [])[0];
+    const e = D14.soloEntry(state.league);
     if (e) parts.push(`${D14.TIER_DE[e.tier] || e.tier} ${e.rank || ''} · ${e.leaguePoints} LP`);
   }
   if (/valorant/.test(txt) && state.valorant?.rank) parts.push(`${esc(state.valorant.rank.name)}${state.valorant.rank.rr != null ? ` · ${state.valorant.rank.rr} RR` : ''}`);

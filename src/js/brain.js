@@ -4,7 +4,7 @@
 // Alle Anfragen laufen ueber Rust (http_request), der Schluessel bleibt auf dem PC.
 import { invoke } from './api.js';
 
-export const PROVIDERS = {
+const PROVIDERS = {
   groq: {
     name: 'Groq',
     // Mehrere Modelle: Ist das Tageslimit eines Modells erreicht, nimmt Jarvis das naechste.
@@ -24,7 +24,7 @@ const S = (type, description, extra = {}) => ({ type, description, ...extra });
 const E = (description, values) => ({ type: 'string', description, enum: values });
 
 /** Funktionen, die das Modell aufrufen darf. Ausgefuehrt werden sie in jarvis.js. */
-export const TOOLS = [
+const TOOLS = [
   { name: 'open_app', description: 'Startet ein Spiel, Programm, eine Webseite oder eine Seite des Homescreens.', params: { name: S('string', 'Name, z. B. "Elden Ring", "Discord", "Steam"') }, required: ['name'] },
   { name: 'play_music', description: 'Spielt Musik auf Spotify: einen Künstler, ein Lied, ein Album oder eine Playlist des Nutzers.', params: { query: S('string', 'Suchbegriff, z. B. "Linkin Park" oder "Numb"'), kind: E('Was gesucht wird', ['artist', 'track', 'album', 'playlist']) }, required: ['query', 'kind'] },
   { name: 'media', description: 'Steuert die laufende Musik.', params: { action: E('Aktion', ['next', 'previous', 'pause', 'resume', 'shuffle_on', 'shuffle_off', 'now_playing']) }, required: ['action'] },
@@ -60,8 +60,7 @@ const schema = (t) => ({ type: 'object', properties: t.params, required: t.requi
 export function activeBrain(j) {
   const b = j.brain || '';
   if (b === 'local') return null;
-  if (b && keyOf(j, b)) return b;
-  if (b) return null;
+  if (b) return keyOf(j, b) ? b : null;
   return ['groq', 'gemini', 'claude'].find((p) => keyOf(j, p)) || null;
 }
 export const keyOf = (j, p) => String((p === 'claude' ? j.apiKey : j[p + 'Key']) || '').trim();
@@ -74,7 +73,7 @@ async function post(url, headers, body) {
   const [status, text] = await invoke('http_request', { method: 'POST', url, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   let d = {};
   try { d = JSON.parse(text || '{}'); } catch { /* leer */ }
-  return { status, d, text: String(text || '') };
+  return { status, d };
 }
 
 // ---------------------------------------------------------------- Anbieter

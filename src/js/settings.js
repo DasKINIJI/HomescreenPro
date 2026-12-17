@@ -5,18 +5,15 @@ import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, rese
 import * as SP from './spotify.js';
 import { VAL_REGIONS, parseTrackerUrl, riotIdFromClient, loadValorant, syncSteam, trackerUrl } from './data2.js';
 import { EFFECTS } from './effects.js';
-import { searchCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS, parseProfileUrl } from './data.js';
+import { searchCity, setCity, loadWeather, loadIcs, refreshDiscord, loadLeague, loadStreams, RIOT_REGIONS, parseProfileUrl, emit, state, dayKey } from './data.js';
 import { saveBgFile, applyBackground } from './background.js';
-import { toast, setSettingsOpener, syncInert } from './ui.js';
-import { esc } from './widgets.js';
+import { toast, setSettingsOpener, syncInert, prettyKey, esc } from './ui.js';
 import * as JV from './jarvis.js';
 import * as FX from './features.js';
-import { newCode, validCode, friendsChanged } from './friends.js';
-import { emit, state } from './data.js';
+import { newCode, validCode, friendsChanged, feed as friendFeed, loadFeed } from './friends.js';
 import * as D14 from './data14.js';
 import { SHELLS } from './layouts.js';
 import { resetLogos } from './gameicons.js';
-import { feed as friendFeed, loadFeed } from './friends.js';
 
 export const ACCENTS = [
   ['Lila', '#7c6cff'], ['Violett', '#a855f7'], ['Blau', '#3b82f6'], ['Eisblau', '#38bdf8'], ['Türkis', '#14b8a6'],
@@ -142,7 +139,7 @@ export function open(tab = current) {
   show(TABS[tab] ? tab : 'general');
   modal.querySelector('[data-tab].active')?.focus({ preventScroll: true });
 }
-export function close() {
+function close() {
   stopRec?.();
   modal.hidden = true;
   syncInert();
@@ -590,7 +587,6 @@ function tabHtml(tab) {
   return html;
 }
 
-/** Kleine Skizze eines Layouts fuer die Auswahl */
 function proOptions() {
   const sc = settings.pro.scenes;
   const t = (k, on) => `<label class="switch"><input type="checkbox" data-pro-scene="${k}" ${on ? 'checked' : ''}><span></span></label>`;
@@ -608,7 +604,7 @@ function proOptions() {
 const CODE_NAMES = { Space: 'Leertaste', Enter: 'Enter', Pause: 'Pause', Insert: 'Einfg', Delete: 'Entf', Home: 'Pos1', End: 'Ende', PageUp: 'BildAuf', PageDown: 'BildAb',
   ArrowUp: 'Hoch', ArrowDown: 'Runter', ArrowLeft: 'Links', ArrowRight: 'Rechts', ScrollLock: 'Rollen', PrintScreen: 'Druck',
   NumpadDivide: 'Num /', NumpadMultiply: 'Num *', NumpadSubtract: 'Num -', NumpadAdd: 'Num +', NumpadDecimal: 'Num ,', NumpadEnter: 'Num Enter' };
-export function comboFromEvent(e) {
+function comboFromEvent(e) {
   if (['Control', 'Shift', 'Alt', 'AltGraph', 'Meta', 'OS'].includes(e.key)) return '';
   let k = CODE_NAMES[e.code];
   if (!k && /^Key[A-Z]$/.test(e.code)) k = e.code.slice(3);
@@ -627,6 +623,7 @@ export function comboFromEvent(e) {
   return [...m, k].join('+');
 }
 
+/** Kleine Skizze eines Layouts fuer die Auswahl */
 export function shellPrev(k) {
   const P = {
     classic: '<i class="sp-side"></i><i class="sp-main"><i></i><i></i><i></i><i></i></i><i class="sp-right"></i>',
@@ -678,7 +675,7 @@ const RETRY = {
   league: () => loadLeague(),
   valorant: () => loadValorant(),
   streams: () => loadStreams(),
-  jarvis: () => JV.refreshEngine().then(() => JV.restartWake?.()),
+  jarvis: () => JV.refreshEngine().then(() => JV.restartWake()),
   friends: () => loadFeed(),
   drives: () => D14.loadDrives(),
   driver: () => D14.checkDrivers(true),
@@ -696,7 +693,7 @@ function bind(tab) {
     const as = $('#autostart');
     invoke('get_autostart').then((v) => (as.checked = !!v));
     as.onchange = async () => {
-      try { as.checked = await invoke('set_autostart', { enabled: as.checked }); toast(as.checked ? 'Startet jetzt mit Windows' : 'Autostart aus'); } catch (e) { toast('Autostart konnte nicht geändert werden', true); }
+      try { as.checked = await invoke('set_autostart', { enabled: as.checked }); toast(as.checked ? 'Startet jetzt mit Windows' : 'Autostart aus'); } catch { toast('Autostart konnte nicht geändert werden', true); }
     };
     $('#quit').onclick = () => invoke('quit_app');
     $('#setupAgain').onclick = () => { close(); window.__runSetup?.(); };
@@ -914,10 +911,9 @@ function bind(tab) {
             : `<button class="btn small" data-vget="${v.id}" ${dl || !e.engine ? 'disabled' : ''}>${icon('download')} Laden</button>`}</div>`;
       }).join('');
       fillVoices();
-      const q = (sel) => content.querySelector(sel);
-      if (q('#spGet')) q('#spGet').onclick = () => get('asr');
-      if (q('#spCancel')) q('#spCancel').onclick = () => invoke('speech_download_cancel');
-      if (q('#spDel')) q('#spDel').onclick = async () => { await invoke('speech_delete', { what: 'asr' }); await JV.restartWake(); renderPack(); toast('Sprachpaket gelöscht'); };
+      if ($('#spGet')) $('#spGet').onclick = () => get('asr');
+      if ($('#spCancel')) $('#spCancel').onclick = () => invoke('speech_download_cancel');
+      if ($('#spDel')) $('#spDel').onclick = async () => { await invoke('speech_delete', { what: 'asr' }); await JV.restartWake(); renderPack(); toast('Sprachpaket gelöscht'); };
       vbox.querySelectorAll('[data-vget]').forEach((b) => (b.onclick = () => get('voice:' + b.dataset.vget)));
       vbox.querySelectorAll('[data-vplay]').forEach((b) => (b.onclick = () => JV.speak(`Guten Abend${j.title ? ', ' + j.title : ''}. Alle Systeme laufen. Womit kann ich dienen?`, b.dataset.vplay)));
       vbox.querySelectorAll('[data-vuse]').forEach((b) => (b.onclick = () => { j.voice = 'piper:' + b.dataset.vuse; saveJ(); renderPack(); JV.speak(`Sehr gern${j.title ? ', ' + j.title : ''}. Ab jetzt spreche ich so.`); }));
@@ -930,7 +926,6 @@ function bind(tab) {
       try {
         await invoke('speech_download', { what });
         await JV.refreshEngine();
-        if (what.startsWith('voice:') && !j.voice) { /* Automatisch nimmt die neue Stimme */ }
         toast(what === 'asr' ? 'Sprachpaket installiert! Jarvis versteht dich jetzt viel besser.' : 'Stimme geladen');
         if (what === 'asr' && j.enabled) JV.restartWake();
         if (what === 'asr' && !JV.eng.voices.some((v) => v.installed)) next = 'voice:thorsten-high';
@@ -969,7 +964,7 @@ function bind(tab) {
       const text = $('#jvRemText').value.trim(); if (!text) return toast('Bitte eingeben, woran erinnert werden soll', true);
       const d = $('#jvRemDay').value, time = $('#jvRemTime').value || '18:00';
       let date = '';
-      if (d === 'once') { const n = new Date(); const [h, m] = time.split(':').map(Number); if (h * 60 + m <= n.getHours() * 60 + n.getMinutes()) n.setDate(n.getDate() + 1); date = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; }
+      if (d === 'once') { const n = new Date(); const [h, m] = time.split(':').map(Number); if (h * 60 + m <= n.getHours() * 60 + n.getMinutes()) n.setDate(n.getDate() + 1); date = dayKey(n); }
       FX.addReminder({ text, time, days: d === 'once' ? [] : d === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : [+d], date });
       $('#jvRemText').value = ''; drawMem();
     };
@@ -1099,8 +1094,7 @@ function bind(tab) {
         box.innerHTML = res.length ? res.map((r, i) => `<button data-geo="${i}"><b>${esc(r.name)}</b> <span style="color:var(--muted)">${esc([r.admin1, r.country].filter(Boolean).join(', '))}</span></button>`).join('') : '<div class="empty">Nichts gefunden</div>';
         box.querySelectorAll('[data-geo]').forEach((b) => (b.onclick = () => {
           const r = res[+b.dataset.geo];
-          settings.weather = { city: r.name, region: r.admin1 || r.country || '', lat: r.latitude, lon: r.longitude };
-          saveSettings('weather'); loadWeather(); toast('Ort gespeichert: ' + r.name); show('weather');
+          setCity(r); toast('Ort gespeichert: ' + r.name); show('weather');
         }));
       } catch { box.innerHTML = '<div class="empty">Suche fehlgeschlagen (Internet?)</div>'; }
     };
@@ -1110,6 +1104,7 @@ function bind(tab) {
 
   if (tab === 'games') {
     $('#logoReset').onclick = async () => { await resetLogos(); toast('Logos werden neu geladen'); };
+    const saveG = () => { saveSettings('games'); window.dispatchEvent(new Event('games-changed')); };
     const was = {}; // Steam-Daten vor dem ersten Tippen im Ziel-Feld (Tippfehler korrigiert: alles wiederherstellen)
     $$('[data-g]').forEach((el) => (el.oninput = () => {
       const i = +el.dataset.g, g = settings.games[i];
@@ -1130,16 +1125,16 @@ function bind(tab) {
           delete g.steam;
         }
       }
-      saveSettings('games'); window.dispatchEvent(new Event('games-changed'));
+      saveG();
     }));
     $$('[data-gdel]').forEach((el) => (el.onclick = () => {
       const g = settings.games[+el.dataset.gdel];
       if (g?.steam && !settings.steam.hidden.includes(g.steam)) settings.steam.hidden.push(g.steam);
-      settings.games.splice(+el.dataset.gdel, 1); saveSettings('games'); window.dispatchEvent(new Event('games-changed')); show('games');
+      settings.games.splice(+el.dataset.gdel, 1); saveG(); show('games');
     }));
     $('#addPreset').onclick = () => {
       const v = $('#preset').value; if (v === '') return toast('Bitte zuerst eine Vorlage auswählen', true);
-      settings.games.push({ id: uid(), ...PRESETS[+v] }); saveSettings('games'); window.dispatchEvent(new Event('games-changed')); show('games');
+      settings.games.push({ id: uid(), ...PRESETS[+v] }); saveG(); show('games');
     };
     $('#steamAuto').onchange = (e) => { settings.steam.auto = e.target.checked; saveSettings('steam'); if (e.target.checked) $('#steamNow').click(); };
     $('#steamDir').onchange = (e) => { settings.steam.dir = e.target.value.trim(); saveSettings('steam'); };
@@ -1154,7 +1149,7 @@ function bind(tab) {
     if (uh) uh.onclick = () => { settings.steam.hidden = []; saveSettings('steam'); $('#steamNow').click(); };
     $('#addEmpty').onclick = () => {
       settings.games.push({ id: uid(), name: 'Neues Spiel', icon: '🎮', color: '#6366f1', target: '', args: '', process: '' });
-      saveSettings('games'); window.dispatchEvent(new Event('games-changed')); show('games');
+      saveG(); show('games');
     };
   }
 
@@ -1168,8 +1163,8 @@ function bind(tab) {
   }
 
   if (tab === 'discord') {
-    const inp = content.querySelector('[data-text="discordServer"]');
-    inp.onchange = () => refreshDiscord();
+    $('[data-text="discordServer"]').onchange = () => refreshDiscord();
+    const saveSpot = () => { saveSettings('spotify'); window.dispatchEvent(new Event('spotify-changed')); };
     $('#spId').onchange = (e) => { settings.spotify.clientId = e.target.value.trim(); saveSettings('spotify'); };
     const on = $('#spOn');
     if (on) on.onclick = async () => {
@@ -1190,13 +1185,13 @@ function bind(tab) {
     };
     const off = $('#spOff');
     if (off) off.onclick = () => { SP.disconnect(); window.dispatchEvent(new Event('spotify-changed')); show('discord'); };
-    $$('[data-spn]').forEach((el) => (el.onchange = () => { settings.spotify.pinned[+el.dataset.spn].name = el.value.trim(); saveSettings('spotify'); window.dispatchEvent(new Event('spotify-changed')); }));
-    $$('[data-spdel]').forEach((el) => (el.onclick = () => { settings.spotify.pinned.splice(+el.dataset.spdel, 1); saveSettings('spotify'); window.dispatchEvent(new Event('spotify-changed')); show('discord'); }));
+    $$('[data-spn]').forEach((el) => (el.onchange = () => { settings.spotify.pinned[+el.dataset.spn].name = el.value.trim(); saveSpot(); }));
+    $$('[data-spdel]').forEach((el) => (el.onclick = () => { settings.spotify.pinned.splice(+el.dataset.spdel, 1); saveSpot(); show('discord'); }));
     $('#spAdd').onclick = () => {
       const uri = SP.toUri($('#spLink').value);
       if (!uri) return toast('Link nicht erkannt. In Spotify: Rechtsklick auf die Playlist → Teilen → Link kopieren.', true);
       settings.spotify.pinned.push({ uri, name: $('#spName').value.trim() || 'Playlist' });
-      saveSettings('spotify'); window.dispatchEvent(new Event('spotify-changed')); show('discord');
+      saveSpot(); show('discord');
     };
   }
 
@@ -1353,8 +1348,4 @@ function bind(tab) {
     const ex = $('#errClear');
     if (ex) ex.onclick = () => { D14.errors.length = 0; show('status'); };
   }
-}
-
-export function prettyKey(acc) {
-  return (acc || '').split('+').map((k) => ({ Ctrl: 'Strg', Shift: 'Umschalt', Super: 'Win', Alt: 'Alt', Equal: 'Plus', Minus: '-', Comma: ',', Period: '.' }[k] || k)).join(' + ');
 }

@@ -1,10 +1,10 @@
 // Hauptprogramm der Oberflaeche: baut Seitenleiste, Kopfbereich, Widgets und rechte Leiste auf.
 import { icon } from './icons.js';
 import { invoke, isApp, listen, onFileDrop } from './api.js';
-import { settings, saveSettings, onSettings, WIDGETS, SIZES, uid, activeProfile } from './store.js';
-import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, loadWeather, refreshDiscord, searchCity, keysInjected } from './data.js';
-import { applyEffect, currentSeason, activeEffect, SEASONS } from './effects.js';
-import { WIDGET_IMPL, esc, firstChar, weatherInfo, isoWeek } from './widgets.js';
+import { settings, saveSettings, WIDGETS, SIZES, uid } from './store.js';
+import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, setCity, searchCity, keysInjected } from './data.js';
+import { applyEffect, currentSeason, activeEffect, SEASONS, EFFECTS } from './effects.js';
+import { WIDGET_IMPL, firstChar, weatherInfo, isoWeek } from './widgets.js';
 import { WIDGETS2 } from './widgets2.js';
 import { WIDGETS3 } from './widgets3.js';
 import { WIDGETS4 } from './widgets4.js';
@@ -19,8 +19,8 @@ import { applyBackground } from './background.js';
 import { startPolling2, getApps } from './data2.js';
 import { setFocus } from './focus.js';
 Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3, WIDGETS4, WIDGETS5);
-import { initSettings, open as openSettingsModal, BACKGROUNDS, prettyKey } from './settings.js';
-import { toast, launchFailed, syncInert } from './ui.js';
+import { initSettings, open as openSettingsModal, BACKGROUNDS } from './settings.js';
+import { toast, launchFailed, syncInert, prettyKey, esc } from './ui.js';
 import { initJarvis, listenOnce } from './jarvis.js';
 
 // Bilder, die nicht laden: ohne Inline-Skripte (Content Security Policy) behandeln
@@ -341,7 +341,7 @@ function renderHero() {
   $('#greeting').textContent = `${greeting(n.getHours())}${settings.name ? ', ' + settings.name : ''}`;
   const season = SEASONS[currentSeason(n)];
   const eff = activeEffect();
-  const pillIcon = { snow: 'snow', blossoms: 'flower', sun: 'sun', leaves: 'leaf', stars: 'star' }[eff] || season.icon;
+  const pillIcon = (eff !== 'none' && EFFECTS[eff]?.icon) || season.icon;
   const MOOD = { snow: 'Winterzauber', blossoms: 'Frühlingsgefühle', sun: 'Sommerlaune', leaves: 'Herbststimmung', stars: 'Sternenhimmel' };
   const label = settings.effect === 'auto' || eff === season.effect || eff === 'none' ? season.label : MOOD[eff];
   $('#seasonPill').innerHTML = `${icon(pillIcon)} ${label}`;
@@ -367,7 +367,6 @@ function renderRing() {
   $('#sideInfo').textContent = `PC an seit ${Math.floor(up / 3600)}:${pad(Math.floor((up % 3600) / 60))} h`;
 }
 
-// ---------------------------------------------------------------- Rechte Leiste
 // ---------------------------------------------------------------- Shortcuts (rechte Leiste)
 const SC_COLORS = ['#7c6cff', '#3b82f6', '#14b8a6', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899', '#52525b'];
 let scEdit = false, scForm = null;
@@ -407,9 +406,7 @@ function renderShortcuts(box) {
     const i = +b.dataset.sc;
     if (e.target.closest('[data-scdel]')) { list.splice(i, 1); saveSettings('shortcuts'); renderRight(true); return; }
     if (scEdit) { scForm = { i, ...list[i] }; renderRight(true); return; }
-    const sc = list[i];
-    const t = scTarget(sc.target);
-    invoke('launch', { target: t, args: '' }).then(() => toast(`${sc.name} wird geöffnet …`)).catch((e) => launchFailed(sc.name, e));
+    openTarget(scTarget(list[i].target), list[i].name);
   }));
   box.querySelector('[data-scadd]').onclick = () => { scForm = { i: null, color: SC_COLORS[list.length % SC_COLORS.length] }; renderRight(true); setTimeout(() => $('#rightbar .sc-form input')?.focus(), 30); };
   const f = box.querySelector('.sc-form');
@@ -430,7 +427,7 @@ function renderShortcuts(box) {
 
 function renderRight(force) {
   if (!settings.rightbar) return;
-  if (settings.rightMode === 'shortcuts' && $('#rightbar .sc-box') && force !== true && true) return; // Shortcuts aendern sich nicht durch Wetter/Musik usw.
+  if (settings.rightMode === 'shortcuts' && $('#rightbar .sc-box') && force !== true) return; // Shortcuts aendern sich nicht durch Wetter/Musik usw.
   const head = `<div class="rb-head"><div class="seg"><button data-rm="today" class="${settings.rightMode !== 'shortcuts' ? 'on' : ''}">${icon(SEASONS[currentSeason()].icon)} Heute</button><button data-rm="shortcuts" class="${settings.rightMode === 'shortcuts' ? 'on' : ''}">${icon('grid')} Shortcuts</button></div>
     ${settings.rightMode === 'shortcuts' ? `<button class="icon-btn ${scEdit ? 'on' : ''}" data-scedit title="Bearbeiten">${icon(scEdit ? 'check' : 'edit')}</button>` : '<span class="live"><span class="dot on"></span>live</span>'}</div>`;
   const bindHead = () => {
@@ -631,7 +628,7 @@ function editName() {
     if (city) {
       try {
         const r = (await searchCity(city))[0];
-        if (r) { settings.weather = { city: r.name, region: r.admin1 || r.country || '', lat: r.latitude, lon: r.longitude }; saveSettings('weather'); loadWeather(); }
+        if (r) setCity(r);
         else toast('Stadt nicht gefunden. Du kannst sie unter Einstellungen → Wetter suchen.', true);
       } catch { toast('Ort konnte nicht gesucht werden. Später unter Einstellungen → Wetter.', true); }
     }
@@ -741,8 +738,8 @@ function init() {
   });
   $('#userName').onclick = editName;
   $('#avatar').onclick = editName;
-  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(() => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); renderGrid(); applyEffect(); } }), 600);
   window.__runSetup = () => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); renderGrid(); applyEffect(); } });
+  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(window.__runSetup, 600);
   if (isApp) getApps().then((a) => (window.__apps = a));
   window.addEventListener('show-page', (e) => showPage(e.detail));
   on('focus', renderRight);
@@ -758,8 +755,7 @@ function init() {
   $('#fsBtn').onclick = () => {
     settings.fullscreen = !settings.fullscreen;
     saveSettings('fullscreen');
-    invoke('set_fullscreen', { fullscreen: settings.fullscreen });
-    drawFs();
+    onChange('fullscreen');
     toast(settings.fullscreen ? 'Vollbild' : 'Fenster-Modus: oben an der Titelleiste ziehen zum Verschieben');
   };
   $('#monBtn').innerHTML = icon('monitor');

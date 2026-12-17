@@ -26,7 +26,7 @@ const NEWS_CACHE = 'homescreen.lolnews.cache.v1';
 const NEWS_BASE = 'https://www.leagueoflegends.com';
 
 /** Liest Artikel aus einer Riot-News-Seite (die Seite enthaelt die Daten als JSON). */
-export function parseRiotNews(html) {
+function parseRiotNews(html) {
   const out = [];
   const seen = new Set();
   const abs = (u) => (u.startsWith('http') ? u : NEWS_BASE + (u.startsWith('/') ? '' : '/') + u);
@@ -77,7 +77,7 @@ export async function loadLolNews() {
     ]);
     const patches = upd.filter((n) => /patch/i.test(n.title + ' ' + n.url));
     const seen = new Set(patches.slice(0, 1).map((n) => n.url));
-    const news = [...upd, ...all].filter((n) => !seen.has(n.url) && !seen.has(n.url) && seen.add(n.url))
+    const news = [...upd, ...all].filter((n) => !seen.has(n.url) && seen.add(n.url))
       .sort((x, y) => (Date.parse(y.date) || 0) - (Date.parse(x.date) || 0)).slice(0, 12);
     if (!patches.length && !news.length) throw new Error('leer');
     state.lolnews = { patch: patches[0] || null, news, at: Date.now() };
@@ -94,7 +94,7 @@ export async function loadLolNews() {
 // ---------- Valorant (HenrikDev-API, kostenloser Schluessel; Profil-Knopf oeffnet tracker.gg) ----------
 export const VAL_REGIONS = { eu: 'Europa', na: 'Nordamerika', ap: 'Asien/Pazifik', kr: 'Korea', br: 'Brasilien', latam: 'Lateinamerika' };
 const VAL_CACHE = 'homescreen.valorant.cache.v1';
-export const VAL_TIERS = { Iron: 'Eisen', Bronze: 'Bronze', Silver: 'Silber', Gold: 'Gold', Platinum: 'Platin', Diamond: 'Diamant', Ascendant: 'Aufgestiegen', Immortal: 'Unsterblich', Radiant: 'Strahlend', Unrated: 'Ohne Rang', Unranked: 'Ohne Rang' };
+const VAL_TIERS = { Iron: 'Eisen', Bronze: 'Bronze', Silver: 'Silber', Gold: 'Gold', Platinum: 'Platin', Diamond: 'Diamant', Ascendant: 'Aufgestiegen', Immortal: 'Unsterblich', Radiant: 'Strahlend', Unrated: 'Ohne Rang', Unranked: 'Ohne Rang' };
 export const valTier = (name) => String(name || 'Unrated').replace(/^[A-Za-z]+/, (w) => VAL_TIERS[w] || w);
 export const valTierIcon = (id) => `https://media.valorant-api.com/competitivetiers/03621f52-342b-cf4e-4f86-9350a49c6d04/${id || 0}/smallicon.png`;
 

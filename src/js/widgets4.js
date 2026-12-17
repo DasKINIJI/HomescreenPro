@@ -2,8 +2,8 @@
 import { icon } from './icons.js';
 import { settings } from './store.js';
 import { on } from './data.js';
-import { openSettings, toast } from './ui.js';
-import { esc, firstChar } from './widgets.js';
+import { openSettings, toast, esc } from './ui.js';
+import { firstChar } from './widgets.js';
 import { feed, loadFeed, isFresh, validCode, sendWish } from './friends.js';
 import { playSound } from './features.js';
 import { invoke } from './api.js';
@@ -70,8 +70,7 @@ export const WIDGETS4 = {
         }));
       };
       draw();
-      const a = on('soundpad', draw);
-      return () => a();
+      return on('soundpad', draw);
     },
   },
 };

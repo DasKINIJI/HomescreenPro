@@ -125,7 +125,7 @@ function frame(now) {
     p.y += p.vy * dt;
     p.x += (p.vx + Math.sin(p.t * 0.02) * 0.3) * dt;
     if (p.vr) p.rot += p.vr * dt;
-    if (p.y > H + 20 || p.y < -30 || p.x < -30 || p.x > W + 30) { parts[i] = make(false); if (kind === 'sun') parts[i].x = rand(0, W); continue; }
+    if (p.y > H + 20 || p.y < -30 || p.x < -30 || p.x > W + 30) { parts[i] = make(false); continue; }
 
     if (kind === 'snow') {
       ctx.globalAlpha = p.a; ctx.fillStyle = '#e9eeff';

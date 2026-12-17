@@ -130,7 +130,6 @@ export const THEMES = {
 };
 
 const KEY = 'homescreen.settings.v1';
-const THEMES_KEYS = ['classic', 'glass', 'neon', 'minimal'];
 
 function load(key, fallback) {
   try {
@@ -159,7 +158,7 @@ export const settings = merge(DEFAULTS, load(KEY, {}));
 const SCHEMA = 2;
 if ((settings.schema || 1) < 2) {
   if (!Array.isArray(settings.routines)) settings.routines = structuredClone(DEFAULTS.routines);
-  if (!THEMES_KEYS.includes(settings.theme)) settings.theme = 'classic';
+  if (!Object.keys(THEMES).includes(settings.theme)) settings.theme = 'classic';
 }
 if (!['classic', 'command', 'hub', 'planner', 'lounge'].includes(settings.shell)) settings.shell = 'classic';
 if (!['home', 'pro'].includes(settings.design)) settings.design = 'home';
@@ -241,13 +240,13 @@ export function exportAll(withSecrets = !!settings.backup?.withKeys) {
 export function importAll(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== 'object' || !data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings)) throw new Error('Das ist keine Homescreen-Sicherung');
-  if (data.settings?.secretsRemoved) {
+  if (data.settings.secretsRemoved) {
     // Sicherung ohne Schluessel: die aktuell eingetragenen Schluessel behalten
     for (const [a, b] of SECRETS) if (data.settings[a] && settings[a]?.[b] && !data.settings[a][b]) data.settings[a][b] = settings[a][b];
     if (!data.settings.icsUrls?.length) data.settings.icsUrls = settings.icsUrls || [];
   }
-  if (data.settings) delete data.settings.secretsRemoved;
-  if (data.settings) localStorage.setItem(KEY, JSON.stringify(data.settings));
+  delete data.settings.secretsRemoved;
+  localStorage.setItem(KEY, JSON.stringify(data.settings));
   if (data.notes) localStorage.setItem(NKEY, JSON.stringify(data.notes));
   if (data.events) localStorage.setItem(EKEY, JSON.stringify(data.events));
   if (data.todos) localStorage.setItem(TKEY, JSON.stringify(data.todos));

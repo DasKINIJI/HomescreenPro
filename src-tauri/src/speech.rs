@@ -686,7 +686,7 @@ pub fn listen_command(timeout: Duration, hotwords: &str) -> Result<String, Strin
     let (tx, rx) = mpsc::channel();
     let my = CMD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     *COMMAND.lock().unwrap() = Some(tx);
-    HOTWORDS.lock().unwrap().clone_from(&hotwords.to_string());
+    *HOTWORDS.lock().unwrap() = hotwords.to_string();
     PAUSED.store(false, Ordering::SeqCst);
     ensure_mic();
     // Nach cancel_command() ist der Sender weg: recv endet sofort mit leerem Text

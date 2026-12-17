@@ -2,12 +2,11 @@
 import { icon } from './icons.js';
 import { tileArt } from './gameicons.js';
 import { invoke } from './api.js';
-import { settings, saveSettings, notes, saveNotes, events, saveEvents, uid } from './store.js';
+import { settings, notes, saveNotes, events, saveEvents, uid } from './store.js';
 import { state, on, mediaControl, eventsOn, dayKey, pad } from './data.js';
-import { toast, openSettings, launchFailed } from './ui.js';
+import { toast, openSettings, launchFailed, esc } from './ui.js';
 import { launchGame } from './layouts.js';
 
-export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Erstes sichtbares Zeichen (Emoji mit Hautfarbe oder ZWJ bleiben ganz, statt halbe Surrogate)
 export const firstChar = (s) => { s = String(s ?? ''); return (Intl.Segmenter ? new Intl.Segmenter().segment(s)[Symbol.iterator]().next().value?.segment : Array.from(s)[0]) || ''; };
 const fmtTime = (sec) => { sec = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(sec / 60)}:${pad(sec % 60)}`; };
@@ -66,7 +65,7 @@ export const WIDGET_IMPL = {
             </div>
           </div>
           <div class="kv">
-            <div>${'Heute'}<b>${Math.round(d.temperature_2m_max[0])}° / ${Math.round(d.temperature_2m_min[0])}°</b></div>
+            <div>Heute<b>${Math.round(d.temperature_2m_max[0])}° / ${Math.round(d.temperature_2m_min[0])}°</b></div>
             <div>Regen<b>${d.precipitation_probability_max[0] ?? 0} %</b></div>
             <div>Wind<b>${Math.round(c.wind_speed_10m)} km/h</b></div>
             <div>Feuchte<b>${c.relative_humidity_2m} %</b></div>
@@ -169,7 +168,7 @@ export const WIDGET_IMPL = {
 
   // ---------------------------------------------------------------- System
   system: {
-    mount(body, head, opts) {
+    mount(body, head) {
       head.querySelector('.title').textContent = 'Systemauslastung';
       head.querySelector('.actions').innerHTML = `<div class="seg">
         <button data-f="all" class="on">Alle</button><button data-f="cpu">CPU</button><button data-f="ram">RAM</button><button data-f="gpu">GPU</button></div>`;
@@ -234,7 +233,7 @@ export const WIDGET_IMPL = {
 
   // ---------------------------------------------------------------- Kalender
   calendar: {
-    mount(body, head, opts) {
+    mount(body, head) {
       head.querySelector('.title').textContent = 'Kalender';
       let view = new Date(); view.setDate(1);
       let sel = new Date();
@@ -353,7 +352,7 @@ export const WIDGET_IMPL = {
 
   // ---------------------------------------------------------------- Notizen
   notes: {
-    mount(body, head, opts) {
+    mount(body, head) {
       head.querySelector('.title').textContent = 'Notizen';
       head.querySelector('.actions').innerHTML = `
         <button class="icon-btn" data-new title="Neue Notiz">${icon('plus')}</button>

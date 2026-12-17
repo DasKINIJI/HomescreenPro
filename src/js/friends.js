@@ -5,7 +5,7 @@
 // den Code kennt, kann mitlesen. Nachrichten verfallen dort nach etwa 12 Stunden.
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings } from './store.js';
-import { emit } from './data.js';
+import { emit, dayKey } from './data.js';
 import { toast } from './ui.js';
 
 const SERVER = 'https://ntfy.sh/';
@@ -14,7 +14,7 @@ export const feed = { list: [], wishes: [], error: '', at: 0 };
 /** Hat der Nutzer heute Geburtstag? (Einstellung unter HomescreenPro, nur Tag und Monat) */
 export function isMyBirthday(d = new Date()) {
   const b = settings.pro?.birthday;
-  return !!b && b === `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return !!b && b === dayKey(d).slice(5);
 }
 
 let keyCache = null; // { code, key, topic }

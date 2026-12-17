@@ -126,7 +126,7 @@ fn nvidia_version(v: &str) -> String {
     if parts.len() < 4 {
         return v.to_string();
     }
-    let digits: String = format!("{}{}", parts[2], format!("{:0>4}", parts[3]));
+    let digits = format!("{}{:0>4}", parts[2], parts[3]);
     let d = &digits[digits.len().saturating_sub(5)..];
     if d.len() == 5 { format!("{}.{}", &d[..3], &d[3..]) } else { v.to_string() }
 }
@@ -136,7 +136,8 @@ pub fn gpu_drivers() -> Vec<GpuDriver> {
     for i in 0..16 {
         let sub = format!("SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{i:04}");
         let Some(name) = reg_str(&sub, "DriverDesc") else { continue };
-        if name.to_lowercase().contains("microsoft") || name.to_lowercase().contains("remote") || name.to_lowercase().contains("virtual") {
+        let lname = name.to_lowercase();
+        if lname.contains("microsoft") || lname.contains("remote") || lname.contains("virtual") {
             continue;
         }
         let version = reg_str(&sub, "DriverVersion").unwrap_or_default();
@@ -146,7 +147,6 @@ pub fn gpu_drivers() -> Vec<GpuDriver> {
             let p: Vec<&str> = raw_date.split('-').collect();
             if p.len() == 3 { format!("{}-{:0>2}-{:0>2}", p[2], p[0], p[1]) } else { String::new() }
         };
-        let lname = name.to_lowercase();
         let display = if lname.contains("nvidia") { nvidia_version(&version) } else { version.clone() };
         out.push(GpuDriver { name, vendor, version, display, date });
     }
@@ -221,7 +221,7 @@ pub fn game_icon(target: &str, args: &str) -> Option<String> {
     let mut png = None;
     for c in icon_candidates(target, args) {
         if c.exists() {
-            if let Some(b) = extract_png(&c) { png = Some(b); break; }
+            if let Some(b) = shell_png(&c, 256, true) { png = Some(b); break; }
         }
     }
     // Auch "nicht gefunden" merken (leere Datei), damit nicht staendig gesucht wird
@@ -234,9 +234,6 @@ pub fn clear_icon_cache() {
 }
 
 fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{:02x}", x)).collect() }
-
-#[cfg(windows)]
-fn extract_png(path: &std::path::Path) -> Option<Vec<u8>> { shell_png(path, 256, true) }
 
 #[cfg(windows)]
 fn shell_png(path: &std::path::Path, size: i32, icon: bool) -> Option<Vec<u8>> {
@@ -276,8 +273,6 @@ fn shell_png(path: &std::path::Path, size: i32, icon: bool) -> Option<Vec<u8>> {
         Some(out)
     }
 }
-#[cfg(not(windows))]
-fn extract_png(_path: &std::path::Path) -> Option<Vec<u8>> { None }
 #[cfg(not(windows))]
 fn shell_png(_path: &std::path::Path, _size: i32, _icon: bool) -> Option<Vec<u8>> { None }
 

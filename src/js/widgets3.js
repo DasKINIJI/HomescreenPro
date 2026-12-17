@@ -4,8 +4,8 @@ import { invoke, isApp, fileSrc } from './api.js';
 import { settings, saveSettings, habits, saveHabits, playtime, usage, todoLog, uid } from './store.js';
 import { state, on, dayKey, pad, playEntries } from './data.js';
 import { loadValorant, loadLolNews, activeValAccount, trackerUrl, valTier, valTierIcon } from './data2.js';
-import { toast, openSettings, syncInert, launchFailed } from './ui.js';
-import { esc, firstChar } from './widgets.js';
+import { toast, openSettings, syncInert, launchFailed, esc } from './ui.js';
+import { firstChar } from './widgets.js';
 import * as SP from './spotify.js';
 
 const open = (url, name = 'Der Link') => invoke('launch', { target: url, args: '' }).catch((e) => launchFailed(name, e));
@@ -32,9 +32,7 @@ function weekDays(offset = 0) {
   const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) + offset * 7);
   return Array.from({ length: 7 }, (_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
 }
-const sumObj = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
 
-// Serie (Tage in Folge, an denen das Ziel erreicht wurde)
 // Kleine Vorschaubilder statt voller Bilder (ein 4K-Screenshot braucht entpackt ~33 MB).
 const THUMBS = new Map();
 async function loadThumbs(root) {
@@ -52,6 +50,7 @@ async function loadThumbs(root) {
   }
 }
 
+// Serie (Tage in Folge, an denen das Ziel erreicht wurde)
 export function habitStreak(h) {
   let n = 0;
   const d = new Date();
@@ -197,14 +196,13 @@ export const WIDGETS3 = {
           day[id] = Math.max(0, before + d);
           saveHabits(); draw();
           if (before < h.goal && day[id] >= h.goal) toast(`${h.icon} ${h.name} geschafft! Serie: ${habitStreak(h)} ${habitStreak(h) === 1 ? 'Tag' : 'Tage'}`);
-          window.dispatchEvent(new Event('habits-changed'));
+          changed();
         };
         body.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => change(b.dataset.p, 1)));
         body.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => change(b.dataset.m, -1)));
       };
       draw();
-      const a = on('newday', draw);
-      return () => a();
+      return on('newday', draw);
     },
   },
 
@@ -276,12 +274,13 @@ export const WIDGETS3 = {
       const draw = () => {
         const W = week(off);
         // Vergleich fair halten: diese Woche nur mit denselben Tagen der Vorwoche vergleichen
-        const P = week(off - 1, off === 0 ? ((new Date().getDay() + 6) % 7) + 1 : 7);
+        const upto = off === 0 ? ((new Date().getDay() + 6) % 7) + 1 : 7;
+        const P = week(off - 1, upto);
         const days = W.r;
         head.querySelector('.wk-lbl').textContent = off === 0 ? 'Diese Woche' : off === -1 ? 'Letzte Woche' : `${days[0].d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })}–${days[6].d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })}`;
         head.querySelector('[data-next]').disabled = off >= 0;
         const max = Math.max(3600, ...days.map((x) => Math.max(x.pc, x.play)));
-        const habitMax = habits.list.length * (off === 0 ? ((new Date().getDay() + 6) % 7) + 1 : 7);
+        const habitMax = habits.list.length * upto;
         const top = Object.entries(W.games).filter(([, s]) => s >= 60).sort((a, b) => b[1] - a[1]).slice(0, 5);
         const todayK = dayKey(new Date());
         body.innerHTML = `
@@ -305,9 +304,8 @@ export const WIDGETS3 = {
       };
       draw();
       const a = on('usage', draw), b = on('playtime', draw), c = on('newday', draw);
-      const h = () => draw();
-      window.addEventListener('habits-changed', h); window.addEventListener('todos-changed', h);
-      return () => { a(); b(); c(); window.removeEventListener('habits-changed', h); window.removeEventListener('todos-changed', h); };
+      window.addEventListener('habits-changed', draw); window.addEventListener('todos-changed', draw);
+      return () => { a(); b(); c(); window.removeEventListener('habits-changed', draw); window.removeEventListener('todos-changed', draw); };
     },
   },
   // ---------------------------------------------------------------- Spotify-Suche & Playlists
@@ -402,7 +400,7 @@ function lightbox(list, i) {
     el.querySelector('[data-x]').onclick = close;
     el.querySelector('[data-prev]').onclick = () => { if (i > 0) { i--; show(); } };
     el.querySelector('[data-next]').onclick = () => { if (i < list.length - 1) { i++; show(); } };
-    el.querySelector('[data-open]').onclick = () => invoke('launch', { target: m.path, args: '' }).catch((e) => launchFailed(m.name, e));
+    el.querySelector('[data-open]').onclick = () => open(m.path, m.name);
     el.querySelector('[data-dir]').onclick = () => (isApp ? invoke('reveal_file', { path: m.path }).catch((e) => toast(String(e?.message || e), true)) : toast('Nur im Programm verfügbar'));
     const nb = was && el.querySelector(`[data-${was}]`);
     (nb && !nb.disabled ? nb : el.querySelector('[data-x]')).focus({ preventScroll: true });

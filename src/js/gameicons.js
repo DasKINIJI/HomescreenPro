@@ -2,6 +2,7 @@
 // Steam-Spiele haben schon ihr Titelbild (g.image). Ergebnis wird im Speicher gehalten.
 import { invoke, isApp } from './api.js';
 import { emit } from './data.js';
+import { esc } from './ui.js';
 
 const cache = new Map(); // key -> dataURL | null | 'loading'
 const key = (g) => `${g.target}|${g.args || ''}`;
@@ -36,5 +37,4 @@ export async function resetLogos() {
   emit('gameicons');
 }
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const attr = esc;

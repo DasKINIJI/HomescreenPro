@@ -3,13 +3,12 @@
 import { icon } from './icons.js';
 import { isApp } from './api.js';
 import { settings, saveSettings, THEMES } from './store.js';
-import { searchCity, loadWeather, refreshDiscord, emit } from './data.js';
+import { searchCity, setCity, refreshDiscord, emit } from './data.js';
 import { syncSteam } from './data2.js';
 import { ACCENTS, shellPrev } from './settings.js';
 import { SHELLS } from './layouts.js';
-import { toast, syncInert } from './ui.js';
+import { toast, syncInert, esc } from './ui.js';
 import { restartWake } from './jarvis.js';
-import { esc } from './widgets.js';
 
 const STEPS = ['Willkommen', 'Design', 'Spiele', 'Musik & Discord', 'Jarvis'];
 
@@ -88,7 +87,7 @@ export function runSetup({ onDone = () => {} } = {}) {
       if (data.city && data.city.toLowerCase() !== String(settings.weather.city).toLowerCase()) {
         try {
           const r = (await searchCity(data.city))[0];
-          if (r) { settings.weather = { city: r.name, region: r.admin1 || r.country || '', lat: r.latitude, lon: r.longitude }; saveSettings('weather'); loadWeather(); }
+          if (r) setCity(r);
           else toast('Stadt nicht gefunden. Du kannst sie später unter Einstellungen → Wetter suchen.', true);
         } catch { toast('Ort konnte nicht gesucht werden. Später unter Einstellungen → Wetter.', true); }
       }

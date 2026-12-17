@@ -5,9 +5,8 @@ import { invoke, isApp } from './api.js';
 import { settings, saveSettings, exportAll, uid } from './store.js';
 import { state, on, emit, dayKey, pad, isLauncher } from './data.js';
 import { pauseEffects } from './effects.js';
-import { toast } from './ui.js';
+import { toast, esc } from './ui.js';
 import { icon } from './icons.js';
-import { esc } from './widgets.js';
 import * as JV from './jarvis.js';
 import { publishStatus } from './friends.js';
 import { birthdaysOn, nextBirthday, logError } from './data14.js';
@@ -16,8 +15,6 @@ let ctx = { profile: () => false };
 
 // ---------------------------------------------------------------- Game-Modus
 let gaming = null; // { id, name, since, before: { profile, mini } }
-
-export const currentGame = () => gaming;
 
 function runningGame() {
   // Launcher (Steam, Epic, Discord, Spotify) zaehlen nicht als Spiel
@@ -64,7 +61,6 @@ export async function leaveGame() {
 
 // ---------------------------------------------------------------- Mini-Modus
 let miniOn = false;
-export const isMini = () => miniOn;
 
 export async function setMini(on) {
   miniOn = !!on;
@@ -236,7 +232,7 @@ export async function discordAction(action) {
 }
 
 // ---------------------------------------------------------------- Sound-Pad
-export function soundDevices() {
+function soundDevices() {
   const sp = settings.soundpad;
   const list = [sp.device || ''];
   if (sp.device && sp.monitor) list.push('');

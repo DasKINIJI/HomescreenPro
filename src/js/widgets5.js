@@ -3,8 +3,7 @@ import { icon } from './icons.js';
 import { invoke } from './api.js';
 import { settings, saveSettings } from './store.js';
 import { on, dayKey } from './data.js';
-import { toast, openSettings, launchFailed } from './ui.js';
-import { esc } from './widgets.js';
+import { toast, openSettings, launchFailed, esc } from './ui.js';
 import {
   matchStore, matchSummary, TIER_DE, pc, loadDrives, scanFolders, checkDrivers, DRIVER_PAGES, vendorOf, driverAgeDays,
   upcomingBirthdays, addBirthday, parseDay, openStudy, subjectOf, addStudyTask, KINDS, parseDue,
@@ -52,7 +51,7 @@ export const WIDGETS5 = {
         const s = matchSummary(kind);
         const chart = kind === 'val'
           ? lineChart(matchStore.valRank.slice(0, 30).reverse().map((h) => ({ t: h.t, v: h.elo })), { label: (v) => `${Math.round(v)} Elo` })
-          : lineChart(matchStore.lolRank.slice(0, 30).reverse().map((h) => ({ t: h.t, v: h.score })), { label: (v) => { const t = Math.min(9, Math.floor(v / 400)); return `${TIER_DE[['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'][t]] || ''}`; } });
+          : lineChart(matchStore.lolRank.slice(0, 30).reverse().map((h) => ({ t: h.t, v: h.score })), { label: (v) => Object.values(TIER_DE)[Math.min(9, Math.floor(v / 400))] || '' });
         const rank = kind === 'val' ? matchStore.valRank[0] : matchStore.lolRank[0];
         const rankTxt = !rank ? '' : kind === 'val' ? `${esc(rank.tier || '')} · ${rank.elo} Elo` : `${TIER_DE[rank.tier] || rank.tier} ${rank.rank || ''} · ${rank.lp} LP`;
         body.innerHTML = `
@@ -62,8 +61,7 @@ export const WIDGETS5 = {
           <div class="mh-list">${list.slice(0, 8).map((m) => `<div class="mh-row ${m.win === true ? 'w' : m.win === false ? 'l' : ''}"><b>${esc(kind === 'val' ? m.agent : m.champ)}</b><span>${m.k}/${m.d}/${m.a}</span><span class="muted">${esc(kind === 'val' ? [m.map, m.score].filter(Boolean).join(' · ') : '')}</span><small>${ago(m.t)}</small></div>`).join('')}</div>`;
       };
       draw();
-      const a = on('matches', draw);
-      return () => a();
+      return on('matches', draw);
     },
   },
 
@@ -91,8 +89,7 @@ export const WIDGETS5 = {
       draw();
       if (!pc.drives.length) loadDrives();
       if (!pc.gpu.length) checkDrivers(true);
-      const a = on('pc', draw);
-      return () => a();
+      return on('pc', draw);
     },
   },
 

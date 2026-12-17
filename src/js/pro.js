@@ -3,15 +3,15 @@
 // Geburtstag, Halloween), selbst gezeichnete Formen fuer die Spielkarten und das Spielejahr.
 // Alle Grafiken sind eigene SVG-Zeichnungen, keine fremden Bilder.
 import { settings, playtime } from './store.js';
-import { state, pad, playEntries } from './data.js';
+import { state, pad, dayKey, playEntries } from './data.js';
 import { isMyBirthday } from './friends.js';
-import { esc } from './widgets.js';
+import { esc } from './ui.js';
 
 export const isPro = () => settings.design === 'pro';
 
 // ---------------------------------------------------------------- Jahreszeit
 function fourthAdvent(y) { const d = new Date(y, 11, 24); d.setDate(24 - d.getDay()); return d; }
-export function adventInfo(now = new Date()) {
+function adventInfo(now = new Date()) {
   const y = now.getFullYear();
   const a4 = fourthAdvent(y);
   const a1 = new Date(a4); a1.setDate(a4.getDate() - 21);
@@ -32,8 +32,8 @@ export function season(now = new Date()) {
 
 // ---------------------------------------------------------------- Kleine Helfer
 function rnd(seed) { let x = seed; return () => { x = (x * 9301 + 49297) % 233280; return x / 233280; }; }
-const fmtH = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
-export function flame(x, y, on = true, k = 1) {
+export const fmtH = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+function flame(x, y, on = true, k = 1) {
   if (!on) return `<path d="M${x} ${y - 3} q${4 * k} ${-9 * k} ${-2 * k} ${-17 * k} q${6 * k} ${-8 * k} 0 ${-15 * k}" stroke="#9a9aa2" stroke-width="1.4" fill="none" opacity=".45" class="pro-smoke"/>`;
   return `<g class="pro-flame" style="transform-origin:${x}px ${y}px"><ellipse cx="${x}" cy="${y - 13 * k}" rx="${13 * k}" ry="${20 * k}" fill="#ffb84a" opacity=".16"/>
     <path d="M${x} ${y - 28 * k} C${x + 7 * k} ${y - 17 * k} ${x + 6 * k} ${y - 6 * k} ${x} ${y - 3 * k} C${x - 6 * k} ${y - 6 * k} ${x - 7 * k} ${y - 17 * k} ${x} ${y - 28 * k}Z" fill="#ffd36b"/>
@@ -107,16 +107,17 @@ function wreath(lit) {
 /** Wochen-Spielzeit pro Spiel (fuer Adventskalender-Tuerchen) */
 function weekTop() {
   const sum = {};
-  for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; for (const [g, s] of playEntries(playtime[k])) sum[g] = (sum[g] || 0) + s; }
+  for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); for (const [g, s] of playEntries(playtime[dayKey(d)])) sum[g] = (sum[g] || 0) + s; }
   const best = Object.entries(sum).filter(([, v]) => v >= 60).sort((a, b) => b[1] - a[1])[0];
   if (!best) return null;
   const g = settings.games.find((x) => x.id === best[0]);
   return g ? `${g.name} · ${fmtH(best[1])} diese Woche` : null;
 }
 
-/** Kopfbereich je Jahreszeit: { cls, bg, art, extra, dateBig, sub } */
+/** Kopfbereich je Jahreszeit: { bg, art, extra, big, sub } */
 export function sceneFor(s, now, opts = {}) {
   const y = now.getFullYear();
+  const sunset = state.weather?.daily?.sunset?.[0]?.slice(11);
   if (s === 'newyear') {
     const m = now.getMonth(), target = new Date(m === 0 ? y : y + 1, 0, 1);
     const diff = target - now;
@@ -128,8 +129,7 @@ export function sceneFor(s, now, opts = {}) {
   }
   if (s === 'birthday') {
     const out = opts.candlesOut;
-    const sunsetB = state.weather?.daily?.sunset?.[0]?.slice(11);
-    return { bg: '', art: cake(out), sub: sunsetB ? `Sonnenuntergang ${sunsetB}` : '', extra: `<div class="pro-bday"><b>${out ? 'Wünsch dir was' : 'Alles Gute zum Geburtstag'}${settings.name ? `, ${esc(settings.name)}` : ''}!</b><small>${out ? 'Die Kerzen sind aus.' : settings.jarvis.enabled ? 'Sag „Jarvis, Kerzen auspusten“ oder klick auf die Torte' : 'Klick auf die Torte, um die Kerzen auszupusten'}</small></div>` };
+    return { bg: '', art: cake(out), sub: sunset ? `Sonnenuntergang ${sunset}` : '', extra: `<div class="pro-bday"><b>${out ? 'Wünsch dir was' : 'Alles Gute zum Geburtstag'}${settings.name ? `, ${esc(settings.name)}` : ''}!</b><small>${out ? 'Die Kerzen sind aus.' : settings.jarvis.enabled ? 'Sag „Jarvis, Kerzen auspusten“ oder klick auf die Torte' : 'Klick auf die Torte, um die Kerzen auszupusten'}</small></div>` };
   }
   if (s === 'halloween') {
     const mid = new Date(y, 9, 31, 24, 0), diff = mid - now;
@@ -147,7 +147,6 @@ export function sceneFor(s, now, opts = {}) {
       extra: `<div class="pro-adv"><div class="pro-adv-t"><div><small>Adventskalender</small><b>${nextTxt}</b></div>${day && day <= 24 ? `<div><small>Türchen ${day} · heute</small><b>${esc(top || 'Heute noch nichts gespielt')}</b></div>` : ''}</div><div class="pro-doors">${doors}</div></div>`,
     };
   }
-  const sunset = state.weather?.daily?.sunset?.[0]?.slice(11);
   return { bg: '', art: '', sub: sunset ? `Sonnenuntergang ${sunset}` : '' };
 }
 
@@ -201,4 +200,3 @@ export function yearStats(y = new Date().getFullYear()) {
   const mTop = Object.entries(month).filter(([, v]) => v >= 60).sort((a, b) => b[1] - a[1])[0];
   return { total, best, top, monthTop: mTop ? name(mTop[0]) : null };
 }
-export { fmtH };

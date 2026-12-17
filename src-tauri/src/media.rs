@@ -73,6 +73,13 @@ mod win {
 
     static THUMB_CACHE: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
 
+    fn is_playing(s: &GlobalSystemMediaTransportControlsSession) -> bool {
+        s.GetPlaybackInfo()
+            .and_then(|p| p.PlaybackStatus())
+            .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            .unwrap_or(false)
+    }
+
     fn session() -> Option<GlobalSystemMediaTransportControlsSession> {
         let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
             .ok()?
@@ -81,23 +88,17 @@ mod win {
         // Was gerade wirklich spielt, hat Vorrang (Spotify zuerst). Spielt nichts, die aktuelle Sitzung
         // von Windows (die zuletzt benutzte, z. B. das eben pausierte Video), erst danach ein Spotify im
         // Hintergrund. So verdeckt ein pausiertes Spotify weder ein laufendes noch ein gerade pausiertes Video.
-        let playing = |s: &GlobalSystemMediaTransportControlsSession| {
-            s.GetPlaybackInfo()
-                .and_then(|p| p.PlaybackStatus())
-                .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-                .unwrap_or(false)
-        };
         let current = mgr.GetCurrentSession().ok();
         let mut spotify = None;
         let mut other_playing = None;
         if let Ok(sessions) = mgr.GetSessions() {
             for s in sessions {
                 let is_spotify = s.SourceAppUserModelId().map(|id| id.to_string().to_lowercase().contains("spotify")).unwrap_or(false);
-                let is_playing = playing(&s);
-                if is_spotify && is_playing {
+                let playing = is_playing(&s);
+                if is_spotify && playing {
                     return Some(s);
                 }
-                if is_playing && other_playing.is_none() {
+                if playing && other_playing.is_none() {
                     other_playing = Some(s.clone());
                 }
                 if is_spotify && spotify.is_none() {
@@ -105,7 +106,7 @@ mod win {
                 }
             }
         }
-        if current.as_ref().is_some_and(|c| playing(c)) {
+        if current.as_ref().is_some_and(is_playing) {
             return current;
         }
         other_playing.or(current).or(spotify)
@@ -136,11 +137,7 @@ mod win {
         let title = props.Title().map(|t| t.to_string()).unwrap_or_default();
         let artist = props.Artist().map(|t| t.to_string()).unwrap_or_default();
         let album = props.AlbumTitle().map(|t| t.to_string()).unwrap_or_default();
-        let playing = s
-            .GetPlaybackInfo()
-            .and_then(|p| p.PlaybackStatus())
-            .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-            .unwrap_or(false);
+        let playing = is_playing(&s);
         let (position, duration) = match s.GetTimelineProperties() {
             Ok(t) => {
                 let mut pos = t.Position().map(|d| d.Duration as f64 / 1e7).unwrap_or(0.0);

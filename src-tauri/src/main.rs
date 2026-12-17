@@ -431,7 +431,6 @@ fn mic_level() -> f32 {
 }
 #[tauri::command]
 fn wake_start(app: tauri::AppHandle, words: Vec<String>, min_conf: f64) {
-    use tauri::Emitter;
     let a1 = app.clone();
     voice::wake_start(
         words,

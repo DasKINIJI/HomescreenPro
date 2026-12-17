@@ -5,16 +5,15 @@
 import { icon } from './icons.js';
 import { invoke, isApp, listen } from './api.js';
 import { settings, saveSettings, onSettings, notes, saveNotes, todos, saveTodos, alarms, saveAlarms, uid, WIDGETS } from './store.js';
-import { state, mediaControl, pollAudio, emit, keysInjected } from './data.js';
+import { state, mediaControl, pollAudio, emit, keysInjected, eventsOn, dayKey, pad } from './data.js';
 import { weatherInfo } from './widgets.js';
 import { voiceTimer, voicePomodoro, stopVoiceTimer } from './widgets2.js';
 import { setFocus } from './focus.js';
 import * as SP from './spotify.js';
-import { toast } from './ui.js';
-import { think, activeBrain, keyOf, testKey as testBrainKey } from './brain.js';
+import { toast, esc } from './ui.js';
+import { think, activeBrain, keyOf } from './brain.js';
 import * as FX from './features.js';
 import { friendsSummary } from './friends.js';
-import { eventsOn, dayKey } from './data.js';
 import * as D14 from './data14.js';
 
 const J = () => settings.jarvis;
@@ -134,7 +133,6 @@ function overlay(stage, said = '', answer = '') {
     <button class="icon-btn" data-jx title="Abbrechen">${icon('x')}</button></div>`;
   ov.classList.add('show');
 }
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function renderPill() {
   const b = document.getElementById('jarvisPill');
@@ -173,10 +171,11 @@ export async function restartWake() {
   renderPill();
 }
 const resumeWake = () => { if (isApp && J().enabled) micPause(false); };
+const hear = () => (useAI() ? invoke('speech_listen', { timeoutMs: 8000, hotwords: hotwords() }) : invoke('voice_listen'));
 /** Einmal zuhoeren (Mikrofon-Knopf): die installierte lokale Erkennung wie bei Jarvis; das Aktivierungswort pausiert so lange */
 export async function listenOnce() {
   micPause(true);
-  try { return String((useAI() ? await invoke('speech_listen', { timeoutMs: 8000, hotwords: hotwords() }) : await invoke('voice_listen')) || ''); }
+  try { return String((await hear()) || ''); }
   finally { if (!busy) resumeWake(); }
 }
 
@@ -209,11 +208,7 @@ export async function converse({ greet = true, command = '' } = {}) {
       if (greet) await speak(sir(pick(['Ja, {t}?', 'Zu Diensten, {t}.', 'Ich höre, {t}.', 'Was darf es sein, {t}?'])));
       if (cancelled) return;
       overlay('listen');
-      try {
-        text = useAI()
-          ? await invoke('speech_listen', { timeoutMs: 8000, hotwords: hotwords() })
-          : await invoke('voice_listen');
-      } catch (e) { return listenError(e); }
+      try { text = await hear(); } catch (e) { return listenError(e); }
     }
     text = String(text || '').trim().replace(/[.!?…]+$/, '');
     micPause(true); // Ab hier spricht nur Jarvis: nicht mithoeren (resumeWake schaltet am Ende wieder ein)
@@ -276,6 +271,7 @@ function listenError(e) {
 const NUM = { ein: 1, eine: 1, einen: 1, einer: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12, fünfzehn: 15, zwanzig: 20, dreißig: 30, vierzig: 40, fünfzig: 50, sechzig: 60, hundert: 100, halbe: 0.5 };
 const num = (s) => (s == null ? NaN : /^\d+([.,]\d+)?$/.test(s) ? parseFloat(s.replace(',', '.')) : NUM[s.toLowerCase()] ?? NaN);
 const hm = (d) => `${d.getHours()} Uhr${d.getMinutes() ? ' ' + d.getMinutes() : ''}`;
+const norm = (x) => String(x).toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
 
 function weatherText(tomorrow) {
   const w = state.weather;
@@ -290,7 +286,7 @@ function weatherText(tomorrow) {
   }
   const c = w.current;
   const t = Math.round(c.temperature_2m);
-  let s = `In ${city} sind es ${t < 0 ? 'minus ' + -t : t} Grad, ${weatherInfo(c.weather_code, c.is_day).t}. Heute bis ${max} Grad`;
+  let s = `In ${city} sind es ${deg(t)} Grad, ${weatherInfo(c.weather_code, c.is_day).t}. Heute bis ${max} Grad`;
   s += rain != null ? `, Regenrisiko ${rain} Prozent.` : '.';
   if (t <= 3) s += sir(' Eine Jacke wäre klug, {t}.');
   else if (rain >= 60) s += ' Ein Schirm wäre keine schlechte Idee.';
@@ -298,14 +294,15 @@ function weatherText(tomorrow) {
 }
 
 async function setVol(fn) {
+  const fail = 'Die Lautstärke kann ich gerade nicht ändern.';
   const a = await invoke('audio_state').catch(() => null);
-  if (!a) return null;
+  if (!a) return fail;
   const v = Math.max(0, Math.min(1, fn(a.volume)));
   // set_volume meldet false, wenn Windows die Lautstaerke nicht uebernommen hat
-  if ((await invoke('set_volume', { level: v }).catch(() => false)) === false) return null;
+  if ((await invoke('set_volume', { level: v }).catch(() => false)) === false) return fail;
   if (a.muted) await invoke('set_mute', { mute: false }).catch(() => {});
   pollAudio();
-  return Math.round(v * 100);
+  return `Lautstärke ${Math.round(v * 100)} Prozent.`;
 }
 
 // ---------------------------------------------------------------- Gedaechtnis, Erinnerungen, Briefing
@@ -341,7 +338,7 @@ function parseReminder(s) {
   let time = '';
   let m;
   if ((m = t.match(/ um (\d{1,2})(?:[:.](\d{2})| uhr(?: (\d{1,2}))?)? /i))) {
-    time = `${String(Math.min(23, +m[1])).padStart(2, '0')}:${String(Math.min(59, +(m[2] || m[3] || 0))).padStart(2, '0')}`;
+    time = `${pad(Math.min(23, +m[1]))}:${pad(Math.min(59, +(m[2] || m[3] || 0)))}`;
     t = t.replace(m[0], ' ');
   }
   if (/ (jeden tag|täglich) /i.test(t)) { days.push(0, 1, 2, 3, 4, 5, 6); t = t.replace(/ (jeden tag|täglich) /i, ' '); }
@@ -582,7 +579,7 @@ async function local(raw) {
 
   // Wecker
   if ((m = t.match(/wecker\s+(?:auf|um|für)\s+(\d{1,2})(?:\s*(?:uhr|:|\.)\s*(\d{1,2})?)?/))) {
-    const hh = String(Math.min(23, +m[1])).padStart(2, '0'), mm = String(Math.min(59, +(m[2] || 0))).padStart(2, '0');
+    const hh = pad(Math.min(23, +m[1])), mm = pad(Math.min(59, +(m[2] || 0)));
     alarms.push({ id: uid(), time: `${hh}:${mm}`, label: 'Jarvis', on: true }); saveAlarms(); ctx.rerender?.();
     return `Wecker gestellt auf ${+hh} Uhr${+mm ? ' ' + +mm : ''}.`;
   }
@@ -601,8 +598,7 @@ async function local(raw) {
   }
   // „Widget Wetter aus“ und „Wetter-Widget ausblenden“
   if ((m = t.match(/widget\s+(.+?)\s+(an|ein|einblenden|anzeigen|aus|ausblenden|weg)$/) || t.match(/^(?:das\s+|den\s+)?(.+?)[- ]?widget\s+(an|ein|einblenden|anzeigen|aus|ausblenden|weg)$/))) {
-    const N = (x) => x.toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
-    const id = Object.keys(WIDGETS).find((k) => N(WIDGETS[k].name).includes(N(m[1])) || N(m[1]).includes(N(WIDGETS[k].name)));
+    const id = Object.keys(WIDGETS).find((k) => norm(WIDGETS[k].name).includes(norm(m[1])) || norm(m[1]).includes(norm(WIDGETS[k].name)));
     const w = id && settings.layout.find((x) => x.id === id);
     if (!w) return `Das kann ich leider nicht. Ein Widget „${m[1]}“ kenne ich nicht.`;
     w.on = !/(aus|ausblenden|weg)/.test(m[2]); ctx.set?.('layout');
@@ -651,9 +647,9 @@ async function local(raw) {
   if (/(timer|pomodoro) (aus|stopp|stoppen|abbrechen|beenden)|(stopp?|stoppe|beende|brich)\s+(?:den\s+|die\s+)?(timer|pomodoro)/.test(t)) return stopVoiceTimer() ? ok() : 'Es läuft gerade kein Timer.';
 
   // Lautstaerke
-  if (/(lauter|lautstärke hoch|mehr lautstärke)/.test(t)) { const v = await setVol((x) => x + 0.1); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; }
-  if (/(leiser|lautstärke runter|weniger lautstärke)/.test(t)) { const v = await setVol((x) => x - 0.1); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; }
-  if ((m = t.match(/lautstärke (?:auf )?(\d+|[a-zäöüß]+)/))) { const n = num(m[1]); if (n >= 0) { const v = await setVol(() => n / 100); return v == null ? 'Die Lautstärke kann ich gerade nicht ändern.' : `Lautstärke ${v} Prozent.`; } }
+  if (/(lauter|lautstärke hoch|mehr lautstärke)/.test(t)) return setVol((x) => x + 0.1);
+  if (/(leiser|lautstärke runter|weniger lautstärke)/.test(t)) return setVol((x) => x - 0.1);
+  if ((m = t.match(/lautstärke (?:auf )?(\d+|[a-zäöüß]+)/))) { const n = num(m[1]); if (n >= 0) return setVol(() => n / 100); }
   /* Ton-an zuerst: "stummschaltung aus" enthaelt "stumm" */
   if (/(ton an|ton wieder an|stummschaltung aus)/.test(t)) { await invoke('set_mute', { mute: false }).catch(() => {}); pollAudio(); return ok(); }
   if (/(stumm|ton aus|mute)/.test(t)) { await invoke('set_mute', { mute: true }).catch(() => {}); pollAudio(); return ok(); }
@@ -674,9 +670,8 @@ async function local(raw) {
   }
   // "Spiel Apex Legends", "Spiel mal League": Spiele aus dem Regal (und bekannte Spiele) starten, nicht in Spotify suchen
   if ((m = t.match(/^(?:spiel mal|spiele|spiel|play)\s+(?:das spiel\s+)?(.+?)(?:\s+(?:an|starten))?$/)) && !/spotify/.test(t)) {
-    const N = (x) => String(x).toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
-    const n = N(m[1]);
-    const shelf = n.length >= 3 && settings.games.some((g) => { const gn = N(g.name); return gn === n || gn.startsWith(n); });
+    const n = norm(m[1]);
+    const shelf = n.length >= 3 && settings.games.some((g) => { const gn = norm(g.name); return gn === n || gn.startsWith(n); });
     if (shelf || /^(league|valorant|lol|minecraft|fortnite)\b/.test(m[1])) return openNamed(/^lol\b/.test(m[1]) ? 'league of legends' : m[1]);
   }
   // "Spiel Musik von Linkin Park", "Spiel was von Apache 207", "Spiel meine Playlist Gym", "Spiel Numb"
@@ -688,9 +683,8 @@ async function local(raw) {
     if (SP.connected()) {
       try {
         if (pl) {
-          const N = (x) => x.toLowerCase().replace(/[^a-z0-9äöüß]/g, '');
           const mine = await SP.myPlaylists();
-          const hit = mine.find((p) => N(p.name) === N(q)) || mine.find((p) => N(p.name).includes(N(q)) || N(q).includes(N(p.name)));
+          const hit = mine.find((p) => norm(p.name) === norm(q)) || mine.find((p) => norm(p.name).includes(norm(q)) || norm(q).includes(norm(p.name)));
           if (hit) { await SP.play(hit.uri); return `Playlist ${hit.name}.`; }
         }
         if (artist) {
@@ -843,7 +837,7 @@ async function ai(text) {
 const log = (m) => { if (isApp) invoke('speech_log', { msg: m }).catch(() => {}); };
 
 /** Einstellungen: Schluessel pruefen */
-export const testKey = (provider, key) => testBrainKey(provider, key);
+export { testKey } from './brain.js';
 
 // ---------------------------------------------------------------- Start
 export function initJarvis(c) {

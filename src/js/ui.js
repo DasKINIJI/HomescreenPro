@@ -1,4 +1,5 @@
 // Kleine Hilfen fuer Meldungen und das Oeffnen der Einstellungen.
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let toastTimer, errHold = false;
 export function toast(msg, isError = false) {
   // Eine Fehlermeldung (z. B. „Speicher voll“) nicht im selben Schritt von „Gespeichert“ überschreiben lassen
@@ -30,6 +31,10 @@ export function syncInert() {
   document.querySelectorAll('#app, #dock, #lgStatus').forEach((el) => el.toggleAttribute('inert', !!top)); // Dock (Befehl) und Statusleiste (Lounge) liegen ausserhalb von #app
   // Auch Dialoge unter dem obersten sperren (z. B. Einstellungen unter einem klingelnden Wecker)
   document.querySelectorAll('.modal, .lightbox, .alarm-pop').forEach((el) => el.toggleAttribute('inert', !!top && el !== top));
+}
+
+export function prettyKey(acc) {
+  return (acc || '').split('+').map((k) => ({ Ctrl: 'Strg', Shift: 'Umschalt', Super: 'Win', Alt: 'Alt', Equal: 'Plus', Minus: '-', Comma: ',', Period: '.' }[k] || k)).join(' + ');
 }
 
 let opener = () => {};

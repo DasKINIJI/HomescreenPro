@@ -1,7 +1,7 @@
 // Holt regelmaessig Daten (System, Musik, Wetter, Discord, Online-Kalender)
 // und verteilt sie an die Widgets.
 import { invoke, fetchJson, fetchText } from './api.js';
-import { settings, events as localEvents, playtime, savePlaytime } from './store.js';
+import { settings, saveSettings, events as localEvents, playtime, savePlaytime } from './store.js';
 
 const subs = {};
 export const state = {
@@ -74,6 +74,12 @@ export async function searchCity(name) {
   return r.results || [];
 }
 
+// Treffer aus searchCity als Wetter-Ort speichern
+export function setCity(r) {
+  settings.weather = { city: r.name, region: r.admin1 || r.country || '', lat: r.latitude, lon: r.longitude };
+  saveSettings('weather'); loadWeather();
+}
+
 const procNames = (g) => (g.process || '').split(',').map((x) => x.trim()).filter(Boolean);
 // Launcher und Chat-Programme (Steam, Discord, Spotify …) sind keine Spiele: keine Spielzeit, kein Game-Modus
 const LAUNCHER_NAME = /^(steam|epic games|discord|spotify|battle\.net|ea app|ubisoft connect)$/i;
@@ -132,7 +138,7 @@ function parseIcsDate(v, params = '') {
 }
 
 const ICS_WD = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-export function parseIcs(text, source) {
+function parseIcs(text, source) {
   const lines = text.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
   const out = [];
   let ev = null;
@@ -306,7 +312,7 @@ async function riot(url) {
   return JSON.parse(await invoke('fetch_text', { url, headers: { 'X-Riot-Token': settings.riot.apiKey.trim() } }));
 }
 // Region-Kuerzel wie bei League of Graphs / op.gg
-export const LOG_REGIONS = { euw1: 'euw', eun1: 'eune', na1: 'na', tr1: 'tr', kr: 'kr', br1: 'br', oc1: 'oce' };
+const LOG_REGIONS = { euw1: 'euw', eun1: 'eune', na1: 'na', tr1: 'tr', kr: 'kr', br1: 'br', oc1: 'oce' };
 
 /** Liest Riot-ID und Region aus einem League-of-Graphs-Link. */
 export function parseProfileUrl(url) {
@@ -455,7 +461,6 @@ export async function loadStreams() {
 }
 
 // ---------- Start ----------
-const timers = [];
 export function startPolling() {
   pollStats(); pollMedia(); loadWeather(); pollDiscord(); loadIcs();
   pollNet(); pollPing(); pollTemps(); pollAudio(); loadLeague(); loadStreams();
@@ -465,16 +470,16 @@ export function startPolling() {
   const due = new Set();
   const vis = (fn, slow = 1) => { let n = 0; return () => { if (settings.perf?.pauseHidden && document.hidden) { due.add(fn); return; } if (settings.perf?.lowPower && ++n % (slow + 1)) return; fn(); }; };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { due.forEach((fn) => fn()); due.clear(); } });
-  timers.push(setInterval(vis(pollNet), 2000));
-  timers.push(setInterval(vis(pollPing), 5000));
-  timers.push(setInterval(vis(pollTemps), 10000));
-  timers.push(setInterval(vis(pollAudio), 5000));
-  timers.push(setInterval(loadLeague, 2 * 60 * 1000));
-  timers.push(setInterval(vis(loadStreams, 0), 3 * 60 * 1000));
-  timers.push(setInterval(vis(pollStats), 2000));
-  timers.push(setInterval(vis(pollMedia), 2000));
-  timers.push(setInterval(pollDiscord, 15000));
-  timers.push(setInterval(loadWeather, 15 * 60 * 1000));
-  timers.push(setInterval(loadIcs, 30 * 60 * 1000));
+  setInterval(vis(pollNet), 2000);
+  setInterval(vis(pollPing), 5000);
+  setInterval(vis(pollTemps), 10000);
+  setInterval(vis(pollAudio), 5000);
+  setInterval(loadLeague, 2 * 60 * 1000);
+  setInterval(vis(loadStreams, 0), 3 * 60 * 1000);
+  setInterval(vis(pollStats), 2000);
+  setInterval(vis(pollMedia), 2000);
+  setInterval(pollDiscord, 15000);
+  setInterval(loadWeather, 15 * 60 * 1000);
+  setInterval(loadIcs, 30 * 60 * 1000);
 }
 export const refreshDiscord = pollDiscord;

@@ -2,7 +2,7 @@
 import { icon } from './icons.js';
 import { invoke, isApp, listen, onFileDrop } from './api.js';
 import { settings, saveSettings, onSettings, WIDGETS, SIZES, uid, activeProfile } from './store.js';
-import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, loadWeather, refreshDiscord } from './data.js';
+import { state, on, emit, startPolling, eventsOn, dayKey, pad, mediaControl, loadWeather, refreshDiscord, searchCity } from './data.js';
 import { applyEffect, currentSeason, activeEffect, SEASONS } from './effects.js';
 import { WIDGET_IMPL, esc, weatherInfo, isoWeek } from './widgets.js';
 import { WIDGETS2 } from './widgets2.js';
@@ -481,13 +481,23 @@ function editName() {
   el.className = 'alarm-pop';
   el.innerHTML = `<form class="alarm-box welcome">${icon('sparkles')}<h2>${settings.name ? 'Name ändern' : 'Willkommen!'}</h2>
     <p>${settings.name ? 'So wirst du oben begrüßt.' : 'Wie heißt du? So wirst du oben begrüßt. Du kannst den Namen jederzeit mit einem Klick auf deinen Namen unten links ändern.'}</p>
-    <input class="input" maxlength="24" placeholder="Dein Name" value="${esc(settings.name)}" autofocus>
+    <input class="input" maxlength="24" placeholder="Dein Name" value="${esc(settings.name)}" autofocus data-nm>
+    ${settings.name ? '' : `<p style="margin-top:12px">Und wo wohnst du ungefähr? Dann stimmt das Wetter.</p><input class="input" maxlength="60" placeholder="Deine Stadt (z. B. Stuttgart)" data-city>`}
     <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><button class="btn primary" type="submit">${icon('check')} Speichern</button><button class="btn" type="button" data-skip>${settings.name ? 'Abbrechen' : 'Später'}</button></div></form>`;
   const done = () => { el.remove(); localStorage.setItem('homescreen.welcomed', '1'); };
-  el.querySelector('form').onsubmit = (e) => {
+  el.querySelector('form').onsubmit = async (e) => {
     e.preventDefault();
-    settings.name = el.querySelector('input').value.trim();
-    saveSettings('name'); renderUser(); renderHero(); done();
+    settings.name = el.querySelector('[data-nm]').value.trim();
+    saveSettings('name'); renderUser(); renderHero();
+    const city = el.querySelector('[data-city]')?.value.trim();
+    if (city) {
+      try {
+        const r = (await searchCity(city))[0];
+        if (r) { settings.weather = { city: r.name, region: r.admin1 || r.country || '', lat: r.latitude, lon: r.longitude }; saveSettings('weather'); loadWeather(); }
+        else toast('Stadt nicht gefunden. Du kannst sie unter Einstellungen → Wetter suchen.', true);
+      } catch { toast('Ort konnte nicht gesucht werden. Später unter Einstellungen → Wetter.', true); }
+    }
+    done();
   };
   el.querySelector('[data-skip]').onclick = done;
   document.body.appendChild(el);

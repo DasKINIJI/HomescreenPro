@@ -36,7 +36,7 @@ Das X am Fenster schließt den Homescreen nicht, es versteckt ihn nur.
 
 ## 4. Widgets einrichten
 
-**Wetter**: ist schon auf Berlin eingestellt. Einen anderen Ort kannst du unter Einstellungen → Wetter suchen.
+**Wetter**: Am Anfang ist Berlin eingestellt. Deinen eigenen Ort suchst du unter Einstellungen → Wetter.
 
 **Spotify**: Hier musst du nichts einrichten. Starte einfach Musik in der Spotify-App. Song, Cover, Play/Pause und Weiter erscheinen automatisch.
 

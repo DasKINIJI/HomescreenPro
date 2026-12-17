@@ -5,7 +5,7 @@
 import { icon } from './icons.js';
 import { invoke, isApp, listen } from './api.js';
 import { settings, saveSettings, onSettings, notes, saveNotes, todos, saveTodos, alarms, saveAlarms, uid, WIDGETS } from './store.js';
-import { state, mediaControl, pollAudio } from './data.js';
+import { state, mediaControl, pollAudio, emit } from './data.js';
 import { weatherInfo } from './widgets.js';
 import { voiceTimer, stopVoiceTimer } from './widgets2.js';
 import { setFocus } from './focus.js';
@@ -15,6 +15,7 @@ import { think, activeBrain, keyOf, testKey as testBrainKey } from './brain.js';
 import * as FX from './features.js';
 import { friendsSummary } from './friends.js';
 import { eventsOn, dayKey } from './data.js';
+import * as D14 from './data14.js';
 
 const J = () => settings.jarvis;
 let ctx = { open: async () => null, profile: () => false, page: () => false };
@@ -211,7 +212,8 @@ export async function converse({ greet = true, command = '' } = {}) {
     if (!text) { const m = sir('Ich habe leider nichts verstanden, {t}.'); overlay('speak', '', m); await speak(m); return; }
     overlay('think', text);
     // Mit KI-Gehirn versteht die KI den Satz; ohne (oder wenn sie ausfaellt) die eingebauten Befehle.
-    let answer = await ai(text);
+    const routine = D14.findRoutine(text);
+    let answer = routine ? await runSteps(routine) : await ai(text);
     if (answer && typeof answer === 'object' && answer.error) answer = (await local(text)) ?? answer.error;
     if (answer == null) answer = (await local(text)) ?? 'Das kann ich leider nicht.';
     if (cancelled) return;
@@ -341,7 +343,7 @@ function parseReminder(s) {
 function todayText(withEmpty) {
   const now = new Date();
   const hh = now.getHours() * 60 + now.getMinutes();
-  const ev = eventsOn(now).filter((e) => !e.time || +e.time.slice(0, 2) * 60 + +e.time.slice(3) >= hh - 30);
+  const ev = eventsOn(now).filter((e) => !e.birthday).filter((e) => !e.time || +e.time.slice(0, 2) * 60 + +e.time.slice(3) >= hh - 30);
   const rem = FX.remindersOn(now).filter((r) => r.last !== dayKey(now));
   const parts = [];
   if (ev.length) parts.push(`${ev.length === 1 ? 'Ein Termin' : ev.length + ' Termine'}: ` + ev.slice(0, 4).map((e) => (e.time ? `um ${+e.time.slice(0, 2)} Uhr${+e.time.slice(3) ? ' ' + +e.time.slice(3) : ''} ` : '') + e.title).join(', ') + '.');
@@ -357,7 +359,16 @@ function briefingText() {
   const date = 'Heute ist ' + new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }) + '.';
   const open = todos.filter((x) => !x.done);
   const td = open.length ? `Auf Ihrer Liste ${open.length === 1 ? 'steht eine Aufgabe' : `stehen ${open.length} Aufgaben`}${open.length <= 3 ? ': ' + open.map((x) => x.text).join(', ') : ''}.` : '';
-  return [hello, date, weatherText(false), todayText(false), td, sir(h < 11 ? 'Einen guten Start in den Tag, {t}.' : h < 18 ? 'Weiterhin einen schönen Tag, {t}.' : 'Einen schönen Abend, {t}.')].filter(Boolean).join(' ');
+  const extra = [];
+  const bd = D14.upcomingBirthdays().filter((b) => b.days <= 1);
+  if (bd.length) extra.push(bd.map((b) => D14.birthdayText(b)).join('. ') + '.');
+  if (settings.study.brief !== false) extra.push(D14.studyText(1));
+  const full = D14.fullDrives();
+  if (full.length) extra.push(`Übrigens: Auf Laufwerk ${full.map((d) => d.mount.replace(/[:\\]+$/, '')).join(' und ')} wird der Platz knapp.`);
+  const g = D14.pc.gpu.find((x) => D14.vendorOf(x) === 'nvidia' || D14.vendorOf(x) === 'amd');
+  if (g && D14.driverAgeDays(g) > 120) extra.push('Ihr Grafiktreiber ist schon etwas älter, ein Update könnte sich lohnen.');
+  if (bd.some((b) => b.days === 0)) { settings.birthdayLast = dayKey(new Date()); saveSettings('birthdayLast'); }
+  return [hello, date, weatherText(false), todayText(false), td, ...extra, sir(h < 11 ? 'Einen guten Start in den Tag, {t}.' : h < 18 ? 'Weiterhin einen schönen Tag, {t}.' : 'Einen schönen Abend, {t}.')].filter(Boolean).join(' ');
 }
 
 /** Morgen-Briefing (einmal am Tag, von features.js ausgeloest) */
@@ -380,6 +391,30 @@ export async function announce(text) {
 
 /** Gefaehrliche Aktionen erst nach einem gesprochenen "Ja" ausfuehren */
 function confirmAction(question, run) { return { confirm: question, run }; }
+
+/** Fuehrt die Schritte einer Routine nacheinander aus. Schritte mit Rueckfrage werden nicht ausgefuehrt. */
+async function runSteps(r) {
+  const steps = D14.routineSteps(r);
+  if (!steps.length) return `Die Routine ${r.name} hat noch keine Schritte.`;
+  const skipped = [];
+  let failed = 0;
+  for (const st of steps) {
+    try {
+      const res = await local(st);
+      if (res && typeof res === 'object' && res.confirm) skipped.push(st);
+      else if (res == null || /kann ich leider nicht/i.test(String(res))) failed++;
+    } catch (e) { failed++; D14.logError('Routine ' + r.name, e); }
+    await new Promise((ok) => setTimeout(ok, 400));
+  }
+  return sir(`Routine ${r.name} ausgeführt, {t}.`) + (failed ? ` ${failed === 1 ? 'Ein Schritt hat' : failed + ' Schritte haben'} nicht geklappt.` : '') + (skipped.length ? ` Aus Sicherheitsgründen nicht ausgeführt: ${skipped.join(', ')}.` : '');
+}
+/** Routine von außen starten (Einstellungen, Uhrzeit) und das Ergebnis ansagen */
+export async function runRoutine(r) {
+  const msg = await runSteps(r);
+  toast(msg);
+  if (J().enabled) await announce(msg);
+  return msg;
+}
 
 async function local(raw) {
   const t = raw.toLowerCase().replace(/[,.!?;:„“"]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(bitte|hey|jarvis|kannst du|könntest du|würdest du)\s+/g, '').trim();
@@ -413,6 +448,54 @@ async function local(raw) {
   if (/(welche erinnerungen|meine erinnerungen|was steht heute an|was hab ich heute vor|was habe ich heute vor)/.test(t)) return todayText(true);
   if (/(lösch|entfern)\w*\s+(alle\s+)?erinnerungen/.test(t)) return confirmAction('Soll ich alle Erinnerungen löschen?', () => { settings.reminders = []; saveSettings('reminders'); return 'Alle Erinnerungen gelöscht.'; });
   if (/(briefing|tagesüberblick|guten morgen|was gibt's neues|was gibt es neues)/.test(t)) return briefingText();
+
+  // Geburtstage: "Max hat am 3. Mai Geburtstag", "Wann hat Max Geburtstag?", "Wer hat als nächstes Geburtstag?"
+  if ((m = raw.replace(/[?!.]+$/, '').match(/^(?:bitte\s+)?(?:merk dir,?\s*(?:dass\s+)?)?(.{2,30}?)\s+hat\s+(?:am\s+)?(.+?)\s+geburtstag$/i)) && !/^(wer|wann)\b/i.test(m[1])) {
+    const p = D14.parseDay(m[2]);
+    if (!p) return 'Das Datum habe ich nicht verstanden. Sagen Sie zum Beispiel: Max hat am dritten Mai Geburtstag.';
+    const name = m[1].trim().replace(/^./, (c) => c.toUpperCase());
+    const old = settings.birthdays.find((b) => b.name.toLowerCase() === name.toLowerCase());
+    if (old) { old.date = p.date; if (p.year) old.year = p.year; saveSettings('birthdays'); emit('birthdays'); }
+    else D14.addBirthday(name, p.date, p.year);
+    const [mo, d] = p.date.split('-').map(Number);
+    return `Eingetragen: ${name} hat am ${d}. ${new Date(2000, mo - 1, d).toLocaleDateString('de-DE', { month: 'long' })} Geburtstag. Ich erinnere Sie rechtzeitig.`;
+  }
+  if ((m = t.match(/^wann hat (.+?) geburtstag$/))) {
+    const b = settings.birthdays.find((x) => x.name.toLowerCase() === m[1].trim() || x.name.toLowerCase().startsWith(m[1].trim()));
+    if (!b) return `Den Geburtstag von ${m[1]} kenne ich noch nicht.`;
+    const n = D14.nextBirthday(b);
+    return `${b.name} hat am ${n.next.toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })} Geburtstag, ${n.days === 0 ? 'also heute' : n.days === 1 ? 'also morgen' : `in ${n.days} Tagen`}${n.age ? `, und wird ${n.age}` : ''}.`;
+  }
+  if (/(wer hat|welche|nächsten?|kommende).*(geburtstag)/.test(t)) {
+    const list = D14.upcomingBirthdays().slice(0, 3);
+    return list.length ? list.map((b) => D14.birthdayText(b)).join('. ') + '.' : 'Ich kenne noch keine Geburtstage. Sagen Sie zum Beispiel: Max hat am dritten Mai Geburtstag.';
+  }
+
+  // Lernplaner: "Hausaufgabe Mathe bis Freitag Seite 42", "Mathe Test am Montag", "Was muss ich für die Schule machen?"
+  const KIND = (w) => (/^(test|klassenarbeit|klausur|arbeit|ex|lzk)$/.test(w) ? 'test' : /^abgabe|^referat|^präsentation/.test(w) ? 'abgabe' : /^lern/.test(w) ? 'lernen' : 'hausaufgabe');
+  if ((m = raw.replace(/[?!.]+$/, '').match(/^(?:bitte\s+)?(?:trag\s+ein:?\s*)?(hausaufgaben?|hausi|test|klassenarbeit|klausur|abgabe|referat|präsentation|lernen)\s+(?:in\s+|für\s+)?(\S+)\s+(?:bis|am|für|zum)\s+(?:nächsten?\s+)?(heute|morgen|übermorgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|\d{1,2}\.\s*\S+)\s*(.*)$/i))
+    || (m = raw.replace(/[?!.]+$/, '').match(/^(?:bitte\s+)?()(\S+)\s+(test|klassenarbeit|klausur|abgabe|referat)\s+(?:am|bis)\s+(?:nächsten?\s+)?(heute|morgen|übermorgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|\d{1,2}\.\s*\S+)\s*(.*)$/i))) {
+    const kindWord = (m[1] || m[3] || '').toLowerCase();
+    const subj = m[2];
+    const dueWord = m[1] ? m[3] : m[4];
+    const rest = (m[1] ? m[4] : m[5] || '').trim();
+    const due = D14.parseDue(dueWord);
+    if (!due) return 'Bis wann? Sagen Sie zum Beispiel: Hausaufgabe Mathe bis Freitag.';
+    const task = D14.addStudyTask({ subject: subj, title: rest, due, kind: KIND(kindWord) });
+    const s = D14.subjectOf(task);
+    const dw = dueWord.toLowerCase() === 'heute' ? 'für heute' : (/^\d/.test(dueWord) || task.kind === 'test' ? 'am ' : 'bis ') + dueWord.replace(/^./, (c) => c.toUpperCase());
+    return `Eingetragen: ${s?.name || subj} ${D14.KINDS[task.kind]} ${dw}.`;
+  }
+  if (/(was muss ich für die schule|hausaufgaben|was steht für die schule|schule.*(an|machen|auf))/.test(t) && !/(eintragen|trag)/.test(t)) {
+    const txt = D14.studyText(7);
+    return txt || sir('Für die Schule ist gerade nichts offen, {t}.');
+  }
+
+  // Routinen auch als "Starte Routine Gaming-Zeit"
+  if (/^(starte|start|mach|aktiviere)\s+(die\s+)?routine\s+/.test(t)) {
+    const r = D14.findRoutine(t);
+    return r ? runSteps(r) : 'Diese Routine kenne ich nicht. Unter Einstellungen, Routinen kannst du welche anlegen.';
+  }
 
   // Discord (Tastenkuerzel muessen einmal in Discord eingetragen werden)
   if (/(discord|mikro|mikrofon).*(stumm|mute|aus\b|an\b|ein\b)|(stumm|mute).*(discord|mikro)/.test(t) && !/lautstärke/.test(t)) {
@@ -636,6 +719,18 @@ const TOOL_CMD = {
   friends: () => 'was spielen meine freunde',
   today: (a) => (a.full ? 'briefing' : 'was steht heute an'),
   backup: () => 'sicherung jetzt machen',
+  birthday: (a) => {
+    if (a.action === 'add' && a.name && /^\d{1,2}\.\d{1,2}\.?(\d{4})?$/.test(a.date || '')) return `${a.name} hat am ${a.date} geburtstag`;
+    if (a.action === 'when' && a.name) return `wann hat ${a.name} geburtstag`;
+    return 'wer hat als nächstes geburtstag';
+  },
+  study: (a) => {
+    if (a.action !== 'add') return 'was muss ich für die schule machen';
+    if (!a.subject || !/^\d{4}-\d{2}-\d{2}$/.test(a.due || '')) return '';
+    const t = D14.addStudyTask({ subject: a.subject, title: a.text || '', due: a.due, kind: D14.KINDS[a.kind] ? a.kind : 'hausaufgabe' });
+    return { done: `Eingetragen: ${D14.subjectOf(t)?.name || a.subject} ${D14.KINDS[t.kind]} bis ${new Date(a.due + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}.` };
+  },
+  routine: (a) => a.name && `starte routine ${a.name}`,
 };
 
 function systemPrompt() {
@@ -655,6 +750,8 @@ function systemPrompt() {
     + (names.length ? `Spiele und Programme auf dem PC: ${names.join(', ')}. ` : '')
     + (settings.memory.length ? `Das hast du dir über ${who} gemerkt: ${settings.memory.slice(-25).map((x) => x.text).join('; ')}. ` : '')
     + (settings.reminders.length ? `Gespeicherte Erinnerungen: ${settings.reminders.slice(0, 15).map((r) => FX.reminderText(r)).join('; ')}. ` : '')
+    + (settings.routines.length ? `Routinen (mit routine starten): ${settings.routines.map((r) => r.name).filter(Boolean).join(', ')}. ` : '')
+    + (settings.study.subjects.length ? `Schulfächer: ${settings.study.subjects.map((x) => x.name).join(', ')}. ` : '')
     + 'Wenn der Nutzer dir etwas Persönliches erzählt, das du dir merken sollst, nutze remember. Für Erinnerungen an Termine nutze reminder (Wochentage auf Deutsch klein, z. B. dienstag). '
     + `Heute ist ${now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${hm(now)}.`
     + (w ? ` Wetter in ${settings.weather.city}: ${Math.round(w.temperature_2m)} °C, ${weatherInfo(w.weather_code, w.is_day).t}.` : '')

@@ -1,7 +1,7 @@
 // Einstellungsfenster
 import { icon } from './icons.js';
 import { invoke, isApp, listen } from './api.js';
-import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings, PROFILE_ICONS, exportDesign, parseDesign, applyDesign } from './store.js';
+import { settings, saveSettings, WIDGETS, SIZES, uid, exportAll, importAll, resetSettings, PROFILE_ICONS, exportDesign, parseDesign, applyDesign, THEMES } from './store.js';
 import * as SP from './spotify.js';
 import { VAL_REGIONS, parseTrackerUrl, riotIdFromClient, loadValorant, syncSteam, trackerUrl } from './data2.js';
 import { EFFECTS } from './effects.js';
@@ -12,7 +12,9 @@ import { esc } from './widgets.js';
 import * as JV from './jarvis.js';
 import * as FX from './features.js';
 import { newCode, validCode, friendsChanged } from './friends.js';
-import { emit } from './data.js';
+import { emit, state } from './data.js';
+import * as D14 from './data14.js';
+import { feed as friendFeed, loadFeed } from './friends.js';
 
 export const ACCENTS = [
   ['Lila', '#7c6cff'], ['Violett', '#a855f7'], ['Blau', '#3b82f6'], ['Eisblau', '#38bdf8'], ['Türkis', '#14b8a6'],
@@ -38,27 +40,32 @@ const PRESETS = [
   { name: 'Spotify', icon: '🎵', color: '#1db954', target: 'spotify:', args: '', process: 'Spotify.exe' },
 ];
 
+// Kategorien sind in Gruppen sortiert, damit man schneller findet, was man sucht
 const TABS = {
-  general: { name: 'Allgemein', icon: 'settings' },
-  widgets: { name: 'Widgets', icon: 'grid' },
-  profiles: { name: 'Profile', icon: 'layout' },
-  design: { name: 'Farben & Design', icon: 'palette' },
-  effects: { name: 'Jahreszeiten-Effekte', icon: 'snow' },
-  weather: { name: 'Wetter', icon: 'cloud' },
-  games: { name: 'Spiele', icon: 'gamepad' },
-  calendar: { name: 'Kalender', icon: 'calendar' },
-  discord: { name: 'Discord & Spotify', icon: 'chat' },
-  league: { name: 'League of Legends', icon: 'trophy' },
-  valorant: { name: 'Valorant', icon: 'target' },
-  jarvis: { name: 'Jarvis & Mikrofon', icon: 'mic' },
-  focus: { name: 'Fokus-Modus', icon: 'focus' },
-  gaming: { name: 'Game-Modus & Mini-Leiste', icon: 'gamepad' },
-  soundpad: { name: 'Sound-Pad & Discord', icon: 'volume' },
-  friends: { name: 'Freunde', icon: 'users' },
-  gallery: { name: 'Screenshots', icon: 'image' },
-  streams: { name: 'Live-Streams', icon: 'tv' },
-  updates: { name: 'Updates', icon: 'refresh' },
-  backup: { name: 'Sichern & Teilen', icon: 'share' },
+  general: { name: 'Allgemein', icon: 'settings', group: 'Grundlagen' },
+  widgets: { name: 'Widgets', icon: 'grid', group: 'Grundlagen' },
+  profiles: { name: 'Profile', icon: 'layout', group: 'Grundlagen' },
+  perf: { name: 'Leistung & Energie', icon: 'zap', group: 'Grundlagen' },
+  design: { name: 'Farben & Design', icon: 'palette', group: 'Aussehen' },
+  effects: { name: 'Jahreszeiten-Effekte', icon: 'snow', group: 'Aussehen' },
+  weather: { name: 'Wetter', icon: 'cloud', group: 'Verbindungen' },
+  calendar: { name: 'Kalender', icon: 'calendar', group: 'Verbindungen' },
+  discord: { name: 'Discord & Spotify', icon: 'chat', group: 'Verbindungen' },
+  streams: { name: 'Live-Streams', icon: 'tv', group: 'Verbindungen' },
+  friends: { name: 'Freunde', icon: 'users', group: 'Verbindungen' },
+  games: { name: 'Spiele', icon: 'gamepad', group: 'Spiele' },
+  league: { name: 'League of Legends', icon: 'trophy', group: 'Spiele' },
+  valorant: { name: 'Valorant', icon: 'target', group: 'Spiele' },
+  gaming: { name: 'Game-Modus & Mini-Leiste', icon: 'gamepad', group: 'Spiele' },
+  gallery: { name: 'Screenshots', icon: 'image', group: 'Spiele' },
+  jarvis: { name: 'Jarvis & Mikrofon', icon: 'mic', group: 'Jarvis & Alltag' },
+  routines: { name: 'Routinen', icon: 'sparkles', group: 'Jarvis & Alltag' },
+  soundpad: { name: 'Sound-Pad & Discord', icon: 'volume', group: 'Jarvis & Alltag' },
+  study: { name: 'Lernplaner', icon: 'todo', group: 'Jarvis & Alltag' },
+  focus: { name: 'Fokus-Modus', icon: 'focus', group: 'Jarvis & Alltag' },
+  status: { name: 'Status & Fehler', icon: 'activity', group: 'System' },
+  updates: { name: 'Updates', icon: 'refresh', group: 'System' },
+  backup: { name: 'Sichern & Teilen', icon: 'share', group: 'System' },
 };
 
 let modal, content, current = 'general';
@@ -69,17 +76,61 @@ export function initSettings(apply) {
   modal = document.getElementById('settings');
   modal.innerHTML = `<div class="modal-box">
     <nav class="modal-nav"><h2>Einstellungen</h2>
-      ${Object.entries(TABS).map(([k, t]) => `<button data-tab="${k}">${icon(t.icon)} ${t.name}</button>`).join('')}
+      <label class="set-search">${icon('search')}<input id="setSearch" placeholder="Einstellung suchen …" autocomplete="off"></label>
+      <div class="set-tabs">${navHtml()}</div>
       <div class="ver">Homescreen</div></nav>
     <div class="modal-content"></div></div>`;
   content = modal.querySelector('.modal-content');
   modal.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+  const q = modal.querySelector('#setSearch');
+  q.oninput = () => filterNav(q.value);
+  q.onkeydown = (e) => {
+    if (e.key === 'Enter') { const b = modal.querySelector('.set-tabs [data-tab]:not([hidden])'); if (b) show(b.dataset.tab); }
+    if (e.key === 'Escape' && q.value) { e.stopPropagation(); q.value = ''; filterNav(''); }
+  };
   modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden && !recording) close(); });
   setSettingsOpener(open);
 }
 
-export function open(tab = current) { modal.hidden = false; show(tab); }
+function navHtml() {
+  let last = '';
+  return Object.entries(TABS).map(([k, t]) => {
+    const h = t.group !== last ? `<div class="nav-group" data-group="${t.group}">${t.group}</div>` : '';
+    last = t.group;
+    return `${h}<button data-tab="${k}" data-g="${t.group}">${icon(t.icon)} ${t.name}</button>`;
+  }).join('');
+}
+
+// Suche: findet Kategorien ueber ihren Namen und ueber die Texte darin
+let searchIndex = null;
+const norm = (x) => String(x).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+function buildIndex() {
+  searchIndex = {};
+  const tmp = document.createElement('div');
+  for (const k of Object.keys(TABS)) {
+    try { tmp.innerHTML = tabHtml(k); } catch { tmp.innerHTML = ''; }
+    tmp.querySelectorAll('button.icon-btn, select, script').forEach((n) => n.remove());
+    searchIndex[k] = norm(TABS[k].name + ' ' + TABS[k].group + ' ' + tmp.textContent.replace(/\s+/g, ' '));
+  }
+}
+function filterNav(q) {
+  const words = norm(q).split(/\s+/).filter(Boolean);
+  if (words.length && !searchIndex) buildIndex();
+  const nav = modal.querySelector('.set-tabs');
+  nav.querySelectorAll('[data-tab]').forEach((b) => { b.hidden = !!words.length && !words.every((w) => searchIndex[b.dataset.tab].includes(w)); });
+  nav.querySelectorAll('[data-group]').forEach((g) => { g.hidden = !nav.querySelector(`[data-g="${g.dataset.group}"]:not([hidden])`); });
+  let none = nav.querySelector('.nav-none');
+  if (!nav.querySelector('[data-tab]:not([hidden])')) { if (!none) { none = document.createElement('div'); none.className = 'nav-none'; none.textContent = 'Nichts gefunden'; nav.appendChild(none); } }
+  else none?.remove();
+}
+
+export function open(tab = current) {
+  modal.hidden = false;
+  searchIndex = null;
+  const q = modal.querySelector('#setSearch'); if (q.value) { q.value = ''; filterNav(''); }
+  show(TABS[tab] ? tab : 'general');
+}
 export function close() { modal.hidden = true; }
 
 function changed(key) { saveSettings(key); applyAll(key); }
@@ -92,6 +143,19 @@ let recording = false;
 function show(tab) {
   current = tab;
   modal.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  try {
+    content.innerHTML = tabHtml(tab);
+    bind(tab);
+  } catch (e) {
+    D14.logError('Einstellungen: ' + (TABS[tab]?.name || tab), e);
+    content.innerHTML = `<button class="icon-btn modal-close" data-close>${icon('x')}</button><h3>${TABS[tab]?.name || ''}</h3><p class="lead">Diese Seite konnte nicht geladen werden: ${esc(e.message || e)}</p>`;
+    content.querySelector('[data-close]').onclick = close;
+  }
+  content.scrollTop = 0;
+}
+
+/** Baut den Inhalt einer Kategorie (ohne Ereignisse) */
+function tabHtml(tab) {
   const head = (t, lead) => `<button class="icon-btn modal-close" data-close>${icon('x')}</button><h3>${t}</h3><p class="lead">${lead}</p>`;
   let html = '';
   switch (tab) {
@@ -106,6 +170,7 @@ function show(tab) {
         + row('Sekunden in der großen Uhr', '', sw('showSeconds', settings.showSeconds))
         + row('Rechte Leiste „Heute“', 'Zeigt Termine, Wetter und Discord am rechten Rand.', sw('rightbar', settings.rightbar))
         + row('Ping-Ziel', 'Server, zu dem das Netzwerk-Widget den Ping misst. Standard: 1.1.1.1', `<input class="input" data-text="pingHost" value="${esc(settings.pingHost)}">`)
+        + row('Ersteinrichtung', 'Den kurzen Einrichtungs-Assistenten vom ersten Start nochmal durchgehen.', `<button class="btn" id="setupAgain">${icon('sparkles')} Starten</button>`)
         + row('Programm beenden', 'Schließt den Homescreen komplett (das Fenster-X versteckt ihn nur).', `<button class="btn danger" id="quit">${icon('power')} Beenden</button>`);
       break;
     case 'widgets':
@@ -280,8 +345,11 @@ function show(tab) {
           <div class="help">Tipp: Ordner im Explorer öffnen, oben in die Adresszeile klicken, Pfad kopieren und hier einfügen.</div>`;
       break;
     case 'design':
-      html = head('Farben & Design', 'Akzentfarbe, Hintergrund und Größe.')
-        + `<div class="section-label">Akzentfarbe</div>
+      html = head('Farben & Design', 'Design, Akzentfarbe, Hintergrund und Größe.')
+        + `<div class="section-label">Design</div>
+          <div class="choice-grid theme-grid">${Object.entries(THEMES).map(([k, t]) => `
+            <button class="choice ${settings.theme === k ? 'on' : ''}" data-theme-pick="${k}"><div class="th-prev th-${k}"><i></i><i></i><i></i></div><b>${t.name}${k === 'classic' ? ' <small class="muted">(Standard)</small>' : ''}</b><small>${t.desc}</small></button>`).join('')}</div>
+          <div class="section-label">Akzentfarbe</div>
           <div class="swatches">${ACCENTS.map(([n, c]) => `<button class="swatch ${settings.accent.toLowerCase() === c ? 'on' : ''}" title="${n}" data-accent="${c}" style="background:${c}"></button>`).join('')}
             <label style="display:flex;align-items:center;gap:8px;margin-left:10px;color:var(--muted);font-size:12.5px">Eigene: <input type="color" id="accentPick" value="${settings.accent}"></label></div>
           <div class="section-label">Hintergrund</div>
@@ -423,10 +491,95 @@ function show(tab) {
         + row('Wiederherstellen', 'Eine gesicherte .json-Datei laden.', `<label class="btn">${icon('upload')} Importieren<input type="file" id="imp" accept=".json" hidden></label>`)
         + row('Zurücksetzen', 'Alle Einstellungen auf Anfang (Notizen und Termine bleiben).', `<button class="btn danger" id="reset">Zurücksetzen</button>`);
       break;
+    case 'perf':
+      html = head('Leistung & Energie', 'Damit der Homescreen beim Zocken und im Hintergrund möglichst wenig Leistung braucht.')
+        + row('Im Hintergrund pausieren', 'Wenn der Homescreen ausgeblendet oder minimiert ist, werden CPU-, Musik-, Netzwerk- und Ping-Abfragen angehalten. Widgets, die man nicht sieht (z. B. weiter unten), halten ihre Animationen an.', `<label class="switch"><input type="checkbox" id="pfHidden" ${settings.perf.pauseHidden ? 'checked' : ''}><span></span></label>`)
+        + row('Stromspar-Modus', 'Fragt alles nur halb so oft ab, zeigt weniger Schnee und schaltet Leuchteffekte ab. Gut für Laptops.', `<label class="switch"><input type="checkbox" id="pfLow" ${settings.perf.lowPower ? 'checked' : ''}><span></span></label>`)
+        + `<div class="help">Beim Spielen hilft außerdem der <b>Game-Modus</b> (unter „Spiele“): er pausiert Effekte und Abfragen automatisch, sobald ein Spiel läuft.</div>`;
+      break;
+    case 'routines':
+      html = head('Routinen', 'Ein Satz an Jarvis startet mehrere Sachen auf einmal. Beispiel: „Jarvis, Zockzeit“ schaltet den Game-Modus an, öffnet Discord und stellt die Lautstärke ein.')
+        + settings.routines.map((r, i) => `<div class="rt-box" data-ri="${i}">
+            <div class="add-row"><input class="grow" data-rf="name" value="${esc(r.name)}" placeholder="Name, z. B. Gaming-Zeit" maxlength="30"><button class="btn small" data-rtest="${i}" title="Jetzt ausführen">${icon('play')} Testen</button><button class="icon-btn" data-rdel="${i}" title="Löschen">${icon('trash')}</button></div>
+            <label class="rt-l">Sätze, auf die Jarvis reagiert (mit Komma trennen)</label>
+            <input class="input" data-rf="phrases" value="${esc(r.phrases || '')}" placeholder="zockzeit, lass uns zocken">
+            <label class="rt-l">Schritte (ein Befehl pro Zeile, genau wie du ihn zu Jarvis sagen würdest)</label>
+            <textarea class="input" rows="4" data-rf="steps" placeholder="game modus an&#10;öffne discord&#10;lautstärke auf 40">${esc(r.steps || '')}</textarea>
+            <div class="rt-time"><span>Automatisch um</span><input type="time" data-rf="time" value="${esc(r.time || '')}" title="Leer = nur auf Zuruf"><span>an</span>
+              ${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d, j) => { const wd = (j + 1) % 7; return `<button class="chip ${(r.days || []).includes(wd) ? 'on' : ''}" data-rday="${wd}">${d}</button>`; }).join('')}<small>${r.time ? 'kein Tag gewählt = jeden Tag' : 'leer = nur auf Zuruf'}</small></div>
+          </div>`).join('')
+        + `<button class="btn" id="rtAdd">${icon('plus')} Neue Routine</button>
+          <div class="help"><b>Ideen für Schritte:</b> <code>game modus an</code>, <code>öffne Spotify</code>, <code>spiele lofi</code>, <code>lautstärke auf 30</code>, <code>fokus 25 minuten</code>, <code>profil arbeit</code>, <code>timer 10 minuten</code>, <code>mini leiste an</code>, <code>wie wird das wetter</code>, <code>was steht heute an</code>. Befehle, die etwas Wichtiges tun (z. B. PC herunterfahren), fragt Jarvis trotzdem vorher nach.</div>`;
+      break;
+    case 'study': {
+      const st = settings.study;
+      const done = st.tasks.filter((t) => t.done).length;
+      html = head('Lernplaner', 'Deine Fächer mit Farben. Aufgaben trägst du im Lernplaner-Widget ein oder sagst: „Jarvis, Hausaufgabe Mathe bis Freitag Seite 42“.')
+        + `<div class="section-label">Fächer</div>
+          ${st.subjects.map((s, i) => `<div class="add-row" style="margin-bottom:6px"><input type="color" data-sc="${i}" value="${esc(s.color)}"><input class="grow" data-sn="${i}" value="${esc(s.name)}" maxlength="24"><span class="muted" style="font-size:12px">${st.tasks.filter((t) => t.subj === s.id && !t.done).length} offen</span><button class="icon-btn" data-sdel="${i}" title="Fach löschen">${icon('trash')}</button></div>`).join('') || '<div class="help">Noch keine Fächer. Sie entstehen automatisch, wenn du eine Aufgabe einträgst.</div>'}
+          <div class="add-row"><input class="grow" id="subNew" placeholder="Neues Fach, z. B. Englisch" maxlength="24"><button class="btn small primary" id="subAdd">${icon('plus')} Hinzufügen</button></div>`
+        + row('Im Briefing vorlesen', 'Jarvis sagt morgens, was heute und morgen für die Schule ansteht.', `<label class="switch"><input type="checkbox" id="stBrief" ${st.brief !== false ? 'checked' : ''}><span></span></label>`)
+        + row('Erledigte Aufgaben', `${done} erledigt`, `<button class="btn" id="stClean" ${done ? '' : 'disabled'}>${icon('trash')} Aufräumen</button>`);
+      break;
+    }
+    case 'status':
+      html = head('Status & Fehler', 'Hier siehst du auf einen Blick, welche Verbindung gerade klappt und welche nicht, und warum.')
+        + `<div class="hs-list" id="statList">${statusRows().map(statusRow).join('')}</div>
+          <div class="section-label">Fehlerprotokoll</div>
+          ${D14.errors.length ? `<div class="err-list">${D14.errors.map((e) => `<div class="err-row"><small>${new Date(e.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</small><b>${esc(e.where)}</b><span>${esc(e.msg)}</span></div>`).join('')}</div>
+            <div style="display:flex;gap:6px;margin-top:8px"><button class="btn small" id="errCopy">${icon('copy')} Kopieren</button><button class="btn small" id="errClear">${icon('trash')} Leeren</button></div>`
+          : '<div class="help">Keine Fehler seit dem Start. 👍</div>'}
+          <div class="help">Wenn etwas nicht klappt: erst auf „Nochmal versuchen“ klicken. Hilft das nicht, öffnet „Einstellen“ die passende Seite.</div>`;
+      break;
   }
-  content.innerHTML = html;
-  bind(tab);
+  return html;
 }
+
+// ---------------------------------------------------------------- Status-Seite
+const ST_ICON = { ok: 'check', warn: 'info', bad: 'x', off: 'minus' };
+function statusRows() {
+  const r = [];
+  const add = (name, lvl, msg, fix, retry) => r.push({ name, lvl, msg, fix, retry });
+  const p = state.ping;
+  add('Internet', p == null ? (state.gaming ? 'off' : 'warn') : p > 150 ? 'warn' : 'ok', p == null ? (state.gaming ? 'Wird im Game-Modus nicht gemessen.' : 'Noch kein Ping gemessen oder kein Internet.') : `Ping ${Math.round(p)} ms zu ${settings.pingHost}${p > 150 ? ' (hoch)' : ''}`, 'general', 'ping');
+  add('Wetter', state.weatherError ? 'bad' : state.weather ? 'ok' : 'warn', state.weatherError || (state.weather ? `${settings.weather.city}: geladen` : 'Wird geladen …'), 'weather', 'weather');
+  add('Online-Kalender', !settings.icsUrls.length ? 'off' : state.icsError ? 'bad' : 'ok', !settings.icsUrls.length ? 'Kein Online-Kalender eingetragen (optional).' : state.icsError ? state.icsError + '. Ist der Link noch gültig?' : `${settings.icsUrls.length} Kalender verbunden`, 'calendar', 'ics');
+  add('Musik (Spotify & Co.)', state.media ? 'ok' : 'off', state.media ? `Läuft: ${state.media.title || ''}` : 'Gerade spielt nichts. Starte Spotify, dann erscheint der Titel automatisch.', 'discord');
+  add('Discord', !settings.discordServer ? (state.discord.running ? 'ok' : 'off') : state.discord.error ? 'bad' : 'ok', settings.discordServer ? (state.discord.error ? state.discord.error + '. In Discord: Servereinstellungen → Widget → „Server-Widget aktivieren“.' : `Server verbunden${state.discord.running ? ', Discord läuft' : ''}`) : state.discord.running ? 'Discord läuft (kein Server-Widget eingetragen)' : 'Discord ist nicht gestartet', 'discord', 'discord');
+  const le = state.leagueError;
+  add('League of Legends', !settings.riot.riotId && !state.league ? 'off' : le && le !== 'CLIENT_CLOSED' ? 'bad' : state.league ? 'ok' : 'warn', le === 'CLIENT_CLOSED' ? 'League-Client ist zu. Öffne ihn einmal, dann kommen Rang und Runden.' : le || (state.league ? 'Daten geladen' : settings.riot.riotId ? 'Noch keine Daten' : 'Nicht eingerichtet (optional)'), 'league', 'league');
+  const ve = state.valorantError;
+  add('Valorant', ve === 'NO_ACCOUNT' ? 'off' : ve === 'NO_KEY' ? 'warn' : ve ? 'bad' : state.valorant ? 'ok' : 'warn', ve === 'NO_ACCOUNT' ? 'Kein Account verbunden (optional).' : ve === 'NO_KEY' ? 'Es fehlt der kostenlose HenrikDev-Schlüssel.' : ve || (state.valorant ? 'Daten geladen' : 'Wird geladen …'), 'valorant', 'valorant');
+  add('Live-Streams', !settings.streamers.length ? 'off' : state.streams.some((x) => x.error) ? 'warn' : 'ok', !settings.streamers.length ? 'Keine Streamer eingetragen.' : state.gaming ? 'Pausiert im Game-Modus.' : `${state.streams.filter((x) => x.live).length} von ${settings.streamers.length} live${state.streams.some((x) => x.error) ? ', manche konnten nicht geprüft werden' : ''}`, 'streams', 'streams');
+  const j = settings.jarvis;
+  add('Jarvis (Sprache)', !j.enabled ? 'off' : JV.eng.error || JV.wakeError() ? 'bad' : JV.eng.asr ? 'ok' : 'warn', !j.enabled ? 'Ausgeschaltet.' : JV.eng.error || JV.wakeError() || (JV.eng.asr ? `Hört auf „${j.wake}“` : 'Spracherkennung wird noch geladen oder ist nicht heruntergeladen.'), 'jarvis', 'jarvis');
+  const brain = j.brain && (j.brain === 'claude' ? j.apiKey : j[j.brain + 'Key']);
+  add('KI-Gehirn', !j.brain ? 'off' : brain ? 'ok' : 'bad', !j.brain ? 'Aus: Jarvis nutzt nur die eingebauten Befehle.' : brain ? `${j.brain === 'groq' ? 'Groq' : j.brain === 'gemini' ? 'Gemini' : 'Claude'} eingerichtet` : 'Schlüssel fehlt.', 'jarvis');
+  add('Freunde', !settings.friends.enabled ? 'off' : friendFeed.error ? 'bad' : 'ok', !settings.friends.enabled ? 'Ausgeschaltet.' : friendFeed.error || `${friendFeed.list.length} Freunde im Feed`, 'friends', 'friends');
+  add('Sicherung', !settings.backup.auto ? 'warn' : settings.backup.last && Date.now() - new Date(settings.backup.last) < 3 * 86400000 ? 'ok' : 'warn', settings.backup.last ? 'Letzte Sicherung: ' + new Date(settings.backup.last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'Noch keine Sicherung.', 'backup');
+  const full = D14.fullDrives();
+  add('Speicherplatz', !D14.pc.drives.length ? 'warn' : full.length ? 'bad' : 'ok', !D14.pc.drives.length ? 'Noch nicht gemessen.' : full.length ? `Fast voll: ${full.map((d) => d.mount.replace(/\\$/, '')).join(', ')}. Im Widget „Speicher & Treiber“ siehst du die größten Ordner.` : 'Überall genug frei.', null, 'drives');
+  const g = D14.pc.gpu.find((x) => D14.vendorOf(x) === 'nvidia' || D14.vendorOf(x) === 'amd') || D14.pc.gpu[0];
+  const age = g ? D14.driverAgeDays(g) : null;
+  add('Grafiktreiber', !g ? 'warn' : age > 90 ? 'warn' : 'ok', !g ? 'Noch nicht geprüft.' : `${g.name}: ${g.display}${age != null ? `, ${age} Tage alt${age > 90 ? '. Ein Update lohnt sich.' : ''}` : ''}`, null, 'driver');
+  add('Updates', settings.autoUpdate ? 'ok' : 'warn', settings.autoUpdate ? 'Sucht beim Start automatisch nach Updates.' : 'Automatische Updates sind aus.', 'updates');
+  return r;
+}
+const statusRow = (s, i) => `<div class="hs-row ${s.lvl}"><span class="hs-dot">${icon(ST_ICON[s.lvl])}</span><div class="txt"><b>${esc(s.name)}</b><small>${esc(s.msg)}</small></div>
+  ${s.retry && s.lvl !== 'off' ? `<button class="btn small" data-retry="${s.retry}">${icon('refresh')} Nochmal versuchen</button>` : ''}${s.fix ? `<button class="btn small" data-fix="${s.fix}">${icon('settings')} Einstellen</button>` : ''}</div>`;
+const RETRY = {
+  ping: () => invoke('ping', { host: settings.pingHost || '1.1.1.1' }).then((p) => { state.ping = p; }),
+  weather: () => loadWeather(),
+  ics: () => loadIcs(),
+  discord: () => refreshDiscord(),
+  league: () => loadLeague(),
+  valorant: () => loadValorant(),
+  streams: () => loadStreams(),
+  jarvis: () => JV.refreshEngine().then(() => JV.restartWake?.()),
+  friends: () => loadFeed(),
+  drives: () => D14.loadDrives(),
+  driver: () => D14.checkDrivers(true),
+};
 
 function bind(tab) {
   const $ = (s) => content.querySelector(s);
@@ -443,6 +596,7 @@ function bind(tab) {
       try { as.checked = await invoke('set_autostart', { enabled: as.checked }); toast(as.checked ? 'Startet jetzt mit Windows' : 'Autostart aus'); } catch (e) { toast('Autostart konnte nicht geändert werden', true); }
     };
     $('#quit').onclick = () => invoke('quit_app');
+    $('#setupAgain').onclick = () => { close(); window.__runSetup?.(); };
     const kbd = $('#kbd');
     kbd.onclick = () => {
       recording = true; kbd.classList.add('rec'); kbd.textContent = 'Tasten drücken …';
@@ -773,6 +927,7 @@ function bind(tab) {
     $('#accentPick').oninput = (e) => { settings.accent = e.target.value; changed('accent'); };
     $('#accentPick').onchange = () => show('design');
     $$('[data-bg]').forEach((el) => (el.onclick = () => { settings.background = el.dataset.bg; changed('background'); show('design'); }));
+    $$('[data-theme-pick]').forEach((el) => (el.onclick = () => { settings.theme = el.dataset.themePick; changed('theme'); show('design'); toast(`Design: ${THEMES[settings.theme].name}`); }));
   }
 
   if (tab === 'effects') {
@@ -966,6 +1121,61 @@ function bind(tab) {
       if (rs.dataset.armed) return resetSettings();
       rs.dataset.armed = '1'; rs.textContent = 'Wirklich? Nochmal klicken';
     };
+  }
+
+  if (tab === 'perf') {
+    $('#pfHidden').onchange = (e) => { settings.perf.pauseHidden = e.target.checked; changed('perf'); };
+    $('#pfLow').onchange = (e) => { settings.perf.lowPower = e.target.checked; changed('perf'); toast(e.target.checked ? 'Stromspar-Modus an' : 'Stromspar-Modus aus'); };
+  }
+
+  if (tab === 'routines') {
+    const save = () => saveSettings('routines');
+    $$('[data-ri]').forEach((box) => {
+      const r = settings.routines[+box.dataset.ri];
+      box.querySelectorAll('[data-rf]').forEach((el) => (el.oninput = () => { r[el.dataset.rf] = el.value; if (el.dataset.rf === 'time') r.last = ''; save(); }));
+      box.querySelectorAll('[data-rday]').forEach((el) => (el.onclick = () => {
+        const d = +el.dataset.rday; r.days = r.days || [];
+        r.days = r.days.includes(d) ? r.days.filter((x) => x !== d) : [...r.days, d];
+        save(); el.classList.toggle('on');
+      }));
+    });
+    $$('[data-rdel]').forEach((el) => (el.onclick = () => { settings.routines.splice(+el.dataset.rdel, 1); save(); show('routines'); }));
+    $$('[data-rtest]').forEach((el) => (el.onclick = () => { close(); JV.runRoutine(settings.routines[+el.dataset.rtest]); }));
+    $('#rtAdd').onclick = () => { settings.routines.push({ id: uid(), name: '', phrases: '', steps: '', time: '', days: [], last: '' }); save(); show('routines'); content.querySelector('.rt-box:last-of-type [data-rf="name"]')?.focus(); };
+  }
+
+  if (tab === 'study') {
+    const st = settings.study;
+    const save = () => { saveSettings('study'); emit('study'); };
+    $$('[data-sc]').forEach((el) => (el.onchange = () => { st.subjects[+el.dataset.sc].color = el.value; save(); }));
+    $$('[data-sn]').forEach((el) => (el.oninput = () => { st.subjects[+el.dataset.sn].name = el.value.trim(); save(); }));
+    $$('[data-sdel]').forEach((el) => (el.onclick = () => {
+      const s = st.subjects[+el.dataset.sdel];
+      st.subjects.splice(+el.dataset.sdel, 1);
+      st.tasks.forEach((t) => { if (t.subj === s.id) t.subj = ''; });
+      save(); show('study');
+    }));
+    const add = () => { const v = $('#subNew').value.trim(); if (!v) return; st.subjects.push({ id: uid(), name: v, color: D14.SUB_COLORS[st.subjects.length % D14.SUB_COLORS.length] }); save(); show('study'); };
+    $('#subAdd').onclick = add;
+    $('#subNew').onkeydown = (e) => { if (e.key === 'Enter') add(); };
+    $('#stBrief').onchange = (e) => { st.brief = e.target.checked; save(); };
+    $('#stClean').onclick = () => { st.tasks = st.tasks.filter((t) => !t.done); save(); show('study'); toast('Erledigte Aufgaben entfernt'); };
+  }
+
+  if (tab === 'status') {
+    const bindRows = () => {
+      content.querySelectorAll('[data-fix]').forEach((b) => (b.onclick = () => show(b.dataset.fix)));
+      content.querySelectorAll('[data-retry]').forEach((b) => (b.onclick = async () => {
+        b.disabled = true; b.innerHTML = `${icon('refresh')} Prüfe …`;
+        try { await RETRY[b.dataset.retry]?.(); } catch (e) { D14.logError(b.closest('.hs-row').querySelector('b').textContent, e); }
+        setTimeout(() => { if (current !== 'status') return; $('#statList').innerHTML = statusRows().map(statusRow).join(''); bindRows(); }, 1200);
+      }));
+    };
+    bindRows();
+    const ec = $('#errCopy');
+    if (ec) ec.onclick = () => { navigator.clipboard.writeText(D14.errors.map((e) => `${new Date(e.t).toLocaleString('de-DE')} [${e.where}] ${e.msg}`).join('\n')).then(() => toast('Fehlerliste kopiert')); };
+    const ex = $('#errClear');
+    if (ex) ex.onclick = () => { D14.errors.length = 0; show('status'); };
   }
 }
 

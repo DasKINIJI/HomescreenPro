@@ -1,0 +1,163 @@
+// Version 1.4: Laufwerke und Ordnergroessen, Grafiktreiber.
+// Vanguard-sicher: liest nur Dateisystem und Registry, oeffnet keine Prozesse.
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+#[derive(Serialize)]
+pub struct Drive {
+    pub mount: String,
+    pub name: String,
+    pub total: u64,
+    pub free: u64,
+    pub removable: bool,
+}
+
+pub fn drives() -> Vec<Drive> {
+    let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else { return Vec::new() };
+    let mut out: Vec<Drive> = disks
+        .iter()
+        .filter(|d| d.total_space() > 0)
+        .map(|d| Drive {
+            mount: d.mount_point().to_string_lossy().to_string(),
+            name: d.name().to_string_lossy().to_string(),
+            total: d.total_space(),
+            free: d.available_space(),
+            removable: d.is_removable(),
+        })
+        .collect();
+    out.sort_by(|a, b| a.mount.cmp(&b.mount));
+    out.dedup_by(|a, b| a.mount == b.mount);
+    out
+}
+
+#[derive(Serialize)]
+pub struct FolderSize {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    /// true = Zeitlimit erreicht, Groesse ist mindestens so gross
+    pub partial: bool,
+}
+
+fn dir_size(p: &Path, deadline: Instant, partial: &mut bool) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![p.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if Instant::now() > deadline {
+            *partial = true;
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if let Ok(m) = e.metadata() {
+                total += m.len();
+            }
+        }
+    }
+    total
+}
+
+/// Groesse der wichtigsten Nutzer-Ordner (mit Zeitlimit, damit nichts haengt)
+pub fn user_folders(seconds: u64) -> Vec<FolderSize> {
+    let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let local = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default());
+    let list: Vec<(&str, PathBuf)> = vec![
+        ("Downloads", home.join("Downloads")),
+        ("Videos", home.join("Videos")),
+        ("Bilder", home.join("Pictures")),
+        ("Dokumente", home.join("Documents")),
+        ("Desktop", home.join("Desktop")),
+        ("Musik", home.join("Music")),
+        ("Temp-Dateien", local.join("Temp")),
+    ];
+    let per = Duration::from_millis(seconds.clamp(2, 30) * 1000 / list.len() as u64);
+    list.into_iter()
+        .filter(|(_, p)| p.is_dir())
+        .map(|(n, p)| {
+            let mut partial = false;
+            let size = dir_size(&p, Instant::now() + per, &mut partial);
+            FolderSize { name: n.to_string(), path: p.to_string_lossy().to_string(), size, partial }
+        })
+        .collect()
+}
+
+#[derive(Serialize, Default)]
+pub struct GpuDriver {
+    pub name: String,
+    pub vendor: String,
+    pub version: String,
+    /// Version, wie der Hersteller sie nennt (NVIDIA z. B. 566.36)
+    pub display: String,
+    /// Datum JJJJ-MM-TT
+    pub date: String,
+}
+
+#[cfg(windows)]
+fn reg_str(sub: &str, value: &str) -> Option<String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let mut buf = [0u16; 512];
+    let mut size = (buf.len() * 2) as u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(sub), &HSTRING::from(value), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut size))
+    };
+    if r != ERROR_SUCCESS {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+#[cfg(not(windows))]
+fn reg_str(_sub: &str, _value: &str) -> Option<String> {
+    None
+}
+
+/// "32.0.15.6636" -> "566.36" (NVIDIA-Schreibweise)
+fn nvidia_version(v: &str) -> String {
+    let parts: Vec<&str> = v.split('.').collect();
+    if parts.len() < 4 {
+        return v.to_string();
+    }
+    let digits: String = format!("{}{}", parts[2], format!("{:0>4}", parts[3]));
+    let d = &digits[digits.len().saturating_sub(5)..];
+    if d.len() == 5 { format!("{}.{}", &d[..3], &d[3..]) } else { v.to_string() }
+}
+
+pub fn gpu_drivers() -> Vec<GpuDriver> {
+    let mut out = Vec::new();
+    for i in 0..16 {
+        let sub = format!("SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{i:04}");
+        let Some(name) = reg_str(&sub, "DriverDesc") else { continue };
+        if name.to_lowercase().contains("microsoft") || name.to_lowercase().contains("remote") || name.to_lowercase().contains("virtual") {
+            continue;
+        }
+        let version = reg_str(&sub, "DriverVersion").unwrap_or_default();
+        let vendor = reg_str(&sub, "ProviderName").unwrap_or_default();
+        let raw_date = reg_str(&sub, "DriverDate").unwrap_or_default(); // M-D-YYYY
+        let date = {
+            let p: Vec<&str> = raw_date.split('-').collect();
+            if p.len() == 3 { format!("{}-{:0>2}-{:0>2}", p[2], p[0], p[1]) } else { String::new() }
+        };
+        let lname = name.to_lowercase();
+        let display = if lname.contains("nvidia") { nvidia_version(&version) } else { version.clone() };
+        out.push(GpuDriver { name, vendor, version, display, date });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nv() {
+        assert_eq!(super::nvidia_version("32.0.15.6636"), "566.36");
+        assert_eq!(super::nvidia_version("31.0.15.5222"), "552.22");
+    }
+}

@@ -48,6 +48,9 @@ export const TOOLS = [
   { name: 'friends', description: 'Sagt, welche Freunde gerade online sind und was sie spielen.', params: {}, required: [] },
   { name: 'today', description: 'Liest Termine und Erinnerungen für heute vor (full=true: komplettes Tages-Briefing mit Wetter und Aufgaben).', params: { full: S('boolean', 'Komplettes Briefing') }, required: [] },
   { name: 'backup', description: 'Erstellt sofort eine Sicherung aller Einstellungen und Notizen.', params: {}, required: [] },
+  { name: 'birthday', description: 'Geburtstage von Freunden: eintragen, nachfragen wann jemand Geburtstag hat, oder die nächsten Geburtstage vorlesen.', params: { action: E('Aktion', ['add', 'when', 'next']), name: S('string', 'Name der Person'), date: S('string', 'Nur bei add: Datum TT.MM. oder TT.MM.JJJJ') }, required: ['action'] },
+  { name: 'study', description: 'Lernplaner für die Schule: Hausaufgabe, Test oder Abgabe eintragen, oder vorlesen, was ansteht.', params: { action: E('Aktion', ['add', 'list']), subject: S('string', 'Fach, z. B. Mathe'), kind: E('Art', ['hausaufgabe', 'test', 'abgabe', 'lernen']), due: S('string', 'Fällig am JJJJ-MM-TT'), text: S('string', 'Was genau, z. B. "S. 42 Nr. 3"') }, required: ['action'] },
+  { name: 'routine', description: 'Startet eine gespeicherte Routine des Nutzers (mehrere Aktionen auf einmal).', params: { name: S('string', 'Name der Routine') }, required: ['name'] },
   { name: 'web_search', description: 'Öffnet eine Google-Suche im Browser.', params: { query: S('string', 'Suchbegriff') }, required: ['query'] },
 ];
 

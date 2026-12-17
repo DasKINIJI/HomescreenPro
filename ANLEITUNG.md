@@ -138,6 +138,25 @@ Kostenlos gibt es bei Groq etwa 300 Befehle am Tag. Ist das Limit erreicht oder 
 
 **Sicherung:** Einmal am Tag automatisch in den Ordner „Homescreen-Sicherung“ in deinem OneDrive (dann liegt sie kostenlos auch in der Cloud), sonst in Dokumente. Wiederherstellen mit einem Klick unter Einstellungen → Sichern & Teilen.
 
+## 4e. Neu in Version 1.4
+
+- **Ersteinrichtung:** Beim ersten Start führt ein kurzer Assistent durch Name, Stadt, Design, Steam-Spiele, Discord und Jarvis. Nochmal starten: Einstellungen → Allgemein → Ersteinrichtung.
+- **3 neue Designs:** Einstellungen → Farben & Design → Design. „Klassisch“ ist das bisherige Design und bleibt Standard. Neu: **Milchglas** (durchsichtige Karten), **Neon** (Leuchtränder) und **Klar** (flach und ruhig).
+- **Einstellungen aufgeräumt:** Kategorien sind in Gruppen sortiert. Oben links gibt es ein Suchfeld, z. B. „Stromspar“ oder „Discord“.
+- **Status & Fehler** (Einstellungen → System): zeigt für Internet, Wetter, Kalender, Discord, League, Valorant, Jarvis usw., ob es klappt und warum nicht. Mit „Nochmal versuchen“ und dem Fehlerprotokoll.
+- **Neue Widgets** (unter „Layout“ oder Einstellungen → Widgets einschalten):
+  - **Match-Verlauf:** deine letzten LoL- und Valorant-Runden mit Siegquote, KDA und Rang-Verlauf als Diagramm. Die Runden werden gesammelt, während der League-Client offen ist bzw. das Valorant-Widget verbunden ist.
+  - **Speicher & Treiber:** freier Platz auf allen Laufwerken, „Größte Ordner“ (Downloads, Videos …) und dein Grafiktreiber. Ist er älter als 3 Monate, gibt es einen Hinweis und einen Knopf zur Download-Seite. Nach einem Treiber-Update kommt eine Meldung.
+  - **Geburtstage:** Geburtstage deiner Freunde. Jarvis erinnert am Vorabend und sagt sie am Tag an.
+  - **Lernplaner:** Fächer, Hausaufgaben, Tests und Abgaben mit Datum. Fächer und Farben unter Einstellungen → Lernplaner.
+- **Routinen** (Einstellungen → Jarvis & Alltag → Routinen): ein Satz startet mehrere Befehle. Beispiel „Jarvis, Zockzeit“: Game-Modus an, Discord öffnen, Lautstärke auf 40. Routinen können auch zu einer Uhrzeit an bestimmten Tagen automatisch laufen.
+- **Neue Jarvis-Befehle:**
+  - „Max hat am 3. Mai Geburtstag“, „Wann hat Max Geburtstag?“, „Wer hat als Nächstes Geburtstag?“
+  - „Hausaufgabe Mathe bis Freitag Seite 42“, „Englisch Test am Montag“, „Was muss ich für die Schule machen?“
+  - „Starte Routine Gaming-Zeit“ (oder einfach einer der Sätze der Routine)
+  - Das Morgen-Briefing nennt jetzt auch Geburtstage, Schulaufgaben, volle Laufwerke und alte Grafiktreiber.
+- **Weniger Last** (Einstellungen → Leistung & Energie): Ist der Homescreen ausgeblendet, pausieren die Abfragen. Widgets außerhalb des Bildschirms halten ihre Animationen an. Der **Stromspar-Modus** halbiert alle Abfragen und Effekte (gut für Laptops).
+
 ## 5. Sicherung
 
 Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei.

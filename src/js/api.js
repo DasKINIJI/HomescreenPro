@@ -104,6 +104,12 @@ function mock(cmd, args, options) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     });
+    case 'drives': return [
+      { mount: 'C:\\', name: 'Windows', total: 1000e9, free: 62e9, removable: false, kind: 'SSD' },
+      { mount: 'D:\\', name: 'Spiele', total: 2000e9, free: 840e9, removable: false, kind: 'SSD' },
+      { mount: 'E:\\', name: 'USB-Stick', total: 64e9, free: 20e9, removable: true, kind: 'Unknown' }];
+    case 'user_folders': return [['Downloads', 48e9], ['Videos', 112e9], ['Bilder', 9e9], ['Dokumente', 3.1e9], ['Desktop', 1.2e9], ['Musik', 0.4e9], ['Temp', 6.5e9]].map(([name, size]) => ({ name, path: 'C:\\Users\\Name\\' + name, size, partial: name === 'Videos' }));
+    case 'gpu_drivers': return [{ name: 'NVIDIA GeForce RTX 4070', vendor: 'NVIDIA', version: '32.0.15.6636', display: '566.36', date: '2026-07-02' }];
     case 'get_autostart': return true;
     case 'set_autostart': return args.enabled;
     case 'launch': console.log('launch', args); return null;
@@ -120,6 +126,7 @@ function mockNews() {
   return `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { page: { blades: [{ items }] } } } })}</script></html>`;
 }
 function mockVal(url) {
+  if (/mmr-history/.test(url)) return JSON.stringify({ data: Array.from({ length: 12 }, (_, i) => ({ date_raw: Date.now() / 1000 - i * 86400, elo: 1150 + Math.round(Math.sin(i / 2) * 60) - i * 8, mmr_change_to_last_game: i % 3 ? 18 : -14, currenttierpatched: 'Gold 2' })) });
   if (/mmr/.test(url)) return JSON.stringify({ data: { account: { name: 'Beispiel', tag: 'EUW', puuid: 'p1' }, current: { tier: { id: 14, name: 'Gold 2' }, rr: 47, last_change: 18 }, peak: { tier: { id: 17, name: 'Platinum 2' }, season: { short: 'e9a3' } } } });
   if (/matches/.test(url)) return JSON.stringify({ data: ['Ascent', 'Bind', 'Haven', 'Lotus', 'Split'].map((map, i) => ({ metadata: { map, mode: i === 3 ? 'Unrated' : 'Competitive', game_start: Date.now() / 1000 - i * 7200 }, players: { all_players: [{ puuid: 'p1', team: 'Red', character: 'Jett', stats: { kills: 18 - i, deaths: 12 + i % 3, assists: 4 + i }, assets: { agent: { small: '' } } }] }, teams: { red: { has_won: i % 2 === 0, rounds_won: i % 2 ? 9 : 13 }, blue: { has_won: i % 2 === 1, rounds_won: i % 2 ? 13 : 9 } } })) });
   return JSON.stringify({ data: { account_level: 142, card: '' } });

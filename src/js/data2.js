@@ -147,6 +147,7 @@ export async function loadValorant() {
       henrik(`/valorant/v3/matches/${region}/${N}/${T}?size=6`).catch(() => ({ data: [] })),
       henrik(`/valorant/v2/account/${N}/${T}`).catch(() => ({ data: {} })),
     ]);
+    const hist = await henrik(`/valorant/v1/mmr-history/${region}/${N}/${T}`).catch(() => ({ data: [] }));
     const d = mmr.data || {};
     const cur = d.current || {};
     const puuid = d.account?.puuid || account.data?.puuid;
@@ -173,6 +174,7 @@ export async function loadValorant() {
       card: typeof card === 'string' ? `https://media.valorant-api.com/playercards/${card}/smallart.png` : card?.small || '',
       rank: { id: cur.tier?.id || 0, name: cur.tier?.name || 'Unrated', rr: cur.rr ?? null, last: cur.last_change ?? null, peakId: d.peak?.tier?.id || 0, peakName: d.peak?.tier?.name || '', peakSeason: d.peak?.season?.short || '' },
       matches: list, at: Date.now(),
+      history: (Array.isArray(hist.data) ? hist.data : []).map((h) => ({ t: (h.date_raw || 0) * 1000, elo: h.elo, change: h.mmr_change_to_last_game, tier: h.currenttierpatched || '' })).filter((h) => h.t && typeof h.elo === 'number'),
     };
     cache[acc.riotId.toLowerCase()] = data;
     localStorage.setItem(VAL_CACHE, JSON.stringify(cache));

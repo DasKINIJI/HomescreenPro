@@ -12,6 +12,7 @@ mod voice;
 mod sherpa_ffi;
 mod speech;
 mod play;
+mod sysx;
 
 use std::sync::Mutex;
 
@@ -784,6 +785,20 @@ fn mini_mode(app: AppHandle, on: bool, bottom: bool, height: f64) {
     }
 }
 
+// ---------------------------------------------------------------- 1.4: Speicherplatz, Treiber
+#[tauri::command]
+async fn drives() -> Vec<sysx::Drive> {
+    tauri::async_runtime::spawn_blocking(sysx::drives).await.unwrap_or_default()
+}
+#[tauri::command]
+async fn user_folders() -> Vec<sysx::FolderSize> {
+    tauri::async_runtime::spawn_blocking(|| sysx::user_folders(12)).await.unwrap_or_default()
+}
+#[tauri::command]
+async fn gpu_drivers() -> Vec<sysx::GpuDriver> {
+    tauri::async_runtime::spawn_blocking(sysx::gpu_drivers).await.unwrap_or_default()
+}
+
 /// Schiebt das Fenster auf einen anderen Bildschirm. Ohne Nummer: auf den naechsten.
 /// Gibt die Nummer des Bildschirms und die Anzahl zurueck.
 #[tauri::command]
@@ -987,6 +1002,9 @@ fn main() {
             backup_read,
             open_folder,
             mini_mode,
+            drives,
+            user_folders,
+            gpu_drivers,
             reveal_file,
             http_request,
             pkce_pair,

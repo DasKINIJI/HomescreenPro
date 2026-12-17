@@ -66,7 +66,7 @@ function make(initial) {
 
 function count() {
   const base = { snow: 140, blossoms: 45, leaves: 35, sun: 70, stars: 160 }[kind] || 0;
-  return Math.round(base * (settings.effectAmount / 50) * (W * H) / (1920 * 1080));
+  return Math.round(base * (settings.effectAmount / 50) * (W * H) / (1920 * 1080) * (settings.perf?.lowPower ? 0.5 : 1));
 }
 
 function resize() {
@@ -98,7 +98,7 @@ function drawPetal(p) {
 
 function frame(now) {
   raf = requestAnimationFrame(frame);
-  if (now - last < 33) return; // ca. 30 Bilder pro Sekunde, spart Strom
+  if (now - last < (settings.perf?.lowPower ? 50 : 33)) return; // ca. 30 (Stromsparen: 20) Bilder pro Sekunde
   const dt = Math.min(3, (now - last) / 16.7);
   last = now;
   ctx.clearRect(0, 0, W, H);

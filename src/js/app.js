@@ -8,12 +8,15 @@ import { WIDGET_IMPL, esc, weatherInfo, isoWeek } from './widgets.js';
 import { WIDGETS2 } from './widgets2.js';
 import { WIDGETS3 } from './widgets3.js';
 import { WIDGETS4 } from './widgets4.js';
+import { WIDGETS5 } from './widgets5.js';
+import { initData14, watchCards, logError } from './data14.js';
+import { runSetup } from './setup.js';
 import { initFeatures, setMini } from './features.js';
 import { initFriends } from './friends.js';
 import { applyBackground } from './background.js';
 import { startPolling2, getApps } from './data2.js';
 import { setFocus } from './focus.js';
-Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3, WIDGETS4);
+Object.assign(WIDGET_IMPL, WIDGETS2, WIDGETS3, WIDGETS4, WIDGETS5);
 import { initSettings, open as openSettingsModal, BACKGROUNDS, prettyKey } from './settings.js';
 import { toast } from './ui.js';
 import { initJarvis } from './jarvis.js';
@@ -56,6 +59,10 @@ function applyTheme() {
   app.style.zoom = settings.scale;
   app.style.height = `calc(100vh / ${settings.scale})`;
   app.classList.toggle('no-right', !settings.rightbar);
+  // Zusaetzliche Designs: 'classic' ist das bisherige und bleibt Standard
+  if (settings.theme && settings.theme !== 'classic') document.body.dataset.theme = settings.theme;
+  else delete document.body.dataset.theme;
+  document.body.classList.toggle('low-power', !!settings.perf?.lowPower);
 }
 
 // ---------------------------------------------------------------- Navigation
@@ -108,8 +115,17 @@ function makeCard(id, size, full = false) {
       <select class="btn small" data-size>${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${k === size ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <button class="btn small danger" data-hide>${icon('eyeoff')} Ausblenden</button>
     </div>`}`;
-  const cleanup = WIDGET_IMPL[id].mount(card.querySelector('.card-body'), card.querySelector('.card-head'), { full }) || (() => {});
-  return { card, cleanup };
+  let cleanup = () => {};
+  try {
+    cleanup = WIDGET_IMPL[id].mount(card.querySelector('.card-body'), card.querySelector('.card-head'), { full }) || cleanup;
+  } catch (e) {
+    // Ein kaputtes Widget soll nicht den ganzen Startbildschirm mitreissen
+    logError(WIDGETS[id].name, e);
+    card.querySelector('.card-head .title').textContent = WIDGETS[id].name;
+    card.querySelector('.card-body').innerHTML = `<div class="empty">Dieses Widget konnte nicht geladen werden. Details unter Einstellungen → Status.</div>`;
+  }
+  const safe = () => { try { cleanup(); } catch (e) { logError(WIDGETS[id].name, e); } };
+  return { card, cleanup: safe };
 }
 
 let gridCleanups = [];
@@ -163,6 +179,7 @@ function renderGrid() {
     card.querySelector('[data-hide]').onclick = () => { w.on = false; saveSettings('layout'); renderGrid(); renderEditHint(); };
     card.querySelector('.grip').onpointerdown = (e) => startDrag(e, w.id, card);
   }
+  watchCards(grid);
 }
 
 // ---------------------------------------------------------------- Layout bearbeiten (Ziehen & Ablegen)
@@ -591,7 +608,8 @@ function init() {
   });
   $('#userName').onclick = editName;
   $('#avatar').onclick = editName;
-  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(editName, 600);
+  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(() => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyEffect(); } }), 600);
+  window.__runSetup = () => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyEffect(); } });
   if (isApp) getApps().then((a) => (window.__apps = a));
   window.addEventListener('show-page', (e) => showPage(e.detail));
   on('focus', renderRight);
@@ -679,6 +697,7 @@ function init() {
     profile: (name) => { const p = settings.profiles.find((x) => x.name.toLowerCase() === String(name).toLowerCase()); if (!p) return false; switchProfile(p.id); return true; },
   });
   initFriends();
+  initData14();
   window.__setMini = setMini;
   if (isApp && settings.autoUpdate) setTimeout(() => checkForUpdate(false), 8000);
 }
@@ -708,7 +727,7 @@ export async function checkForUpdate(manual) {
 window.__checkForUpdate = checkForUpdate;
 
 function onChange(key) {
-  if (['accent', 'background', 'glass', 'scale', 'rightbar'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
+  if (['accent', 'background', 'glass', 'scale', 'rightbar', 'theme', 'perf'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
   if (['effect', 'effectAmount', 'snowCaps'].includes(key)) { applyEffect(); renderHero(); }
   if (key === 'layout') renderGrid();
   if (key === 'profiles') { if (!settings.profiles.find((p) => p.id === settings.activeProfile)) { settings.activeProfile = settings.profiles[0].id; settings.layout = settings.profiles[0].layout; saveSettings('layout'); } renderProfiles(); renderGrid(); lastAuto = null; checkAutoProfile(true); }

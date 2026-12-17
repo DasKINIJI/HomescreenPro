@@ -22,11 +22,15 @@ export const WIDGETS = {
   stats:    { name: 'Wochenrückblick',   icon: 'chart' },
   friends:  { name: 'Freunde',           icon: 'users' },
   soundpad: { name: 'Sound-Pad',         icon: 'volume' },
+  matches:  { name: 'Match-Verlauf',     icon: 'trophy' },
+  pccheck:  { name: 'Speicher & Treiber', icon: 'monitor' },
+  birthdays:{ name: 'Geburtstage',       icon: 'star' },
+  study:    { name: 'Lernplaner',        icon: 'todo' },
   spotify:  { name: 'Spotify-Suche & Playlists', icon: 'music' },
 };
-const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l', valorant: 'm', lolnews: 'm', habits: 'm', gallery: 'm', stats: 'f', spotify: 'm', friends: 's', soundpad: 'm' };
+const NEW_SIZES = { league: 'm', playtime: 'm', todo: 's', timer: 's', network: 's', quick: 's', streams: 'l', valorant: 'm', lolnews: 'm', habits: 'm', gallery: 'm', stats: 'f', spotify: 'm', friends: 's', soundpad: 'm', matches: 'm', pccheck: 's', birthdays: 's', study: 'm' };
 // Diese neuen Widgets starten ausgeblendet (ueber „Layout“ einblendbar)
-const NEW_OFF = ['stats'];
+const NEW_OFF = ['stats', 'matches', 'pccheck', 'birthdays', 'study'];
 
 export const SIZES = { xs: 'Mini (1/4)', s: 'Klein (1/3)', m: 'Mittel (1/2)', l: 'Groß (2/3)', f: 'Volle Breite' };
 
@@ -70,6 +74,14 @@ const DEFAULTS = {
   friends: { enabled: false, code: '', me: '', notify: true },
   soundpad: { sounds: [], device: '', monitor: true, volume: 0.8 },
   backup: { auto: true, dir: '', keep: 10, last: '' },
+  birthdays: [],
+  birthdayLast: '',
+  birthdayEve: '',
+  study: { subjects: [], tasks: [], brief: true },
+  routines: [{ id: 'gaming', name: 'Gaming-Zeit', phrases: 'zockzeit, gaming zeit, lass uns zocken', steps: 'game modus an\nöffne discord\nlautstärke auf 40', time: '', days: [], last: '' }],
+  perf: { pauseHidden: true, lowPower: false },
+  theme: 'classic',
+  driver: { lastVersion: '', warned: '' },
   profiles: [],
   activeProfile: 'gaming',
   profileAuto: false,
@@ -102,7 +114,16 @@ const DEFAULTS = {
   ],
 };
 
+// Zusaetzliche Designs. 'classic' ist das bisherige Design und bleibt der Standard.
+export const THEMES = {
+  classic: { name: 'Klassisch', desc: 'Das bisherige Design: dunkel mit Lila-Akzent.' },
+  glass: { name: 'Milchglas', desc: 'Weiche, durchsichtige Karten mit Unschärfe und runden Ecken.' },
+  neon: { name: 'Neon', desc: 'Kräftige Leuchtränder in deiner Akzentfarbe, wie ein Gaming-Setup.' },
+  minimal: { name: 'Klar', desc: 'Flach und ruhig: dünne Linien, mehr Platz, keine Schatten.' },
+};
+
 const KEY = 'homescreen.settings.v1';
+const THEMES_KEYS = ['classic', 'glass', 'neon', 'minimal'];
 
 function load(key, fallback) {
   try {
@@ -125,6 +146,15 @@ function merge(def, val) {
 }
 
 export const settings = merge(DEFAULTS, load(KEY, {}));
+
+// Versionsnummer des Einstellungs-Formats: bei Aenderungen hier alte Werte sicher umbauen,
+// damit Updates nie an alten Einstellungen scheitern.
+const SCHEMA = 2;
+if ((settings.schema || 1) < 2) {
+  if (!Array.isArray(settings.routines)) settings.routines = structuredClone(DEFAULTS.routines);
+  if (!THEMES_KEYS.includes(settings.theme)) settings.theme = 'classic';
+}
+settings.schema = SCHEMA;
 
 // ---------- Seiten / Profile (Gaming, Arbeit, Chill) ----------
 // Jedes Profil hat ein eigenes Widget-Layout. settings.layout zeigt immer auf das Layout
@@ -159,8 +189,8 @@ export function activeProfile() { return settings.profiles.find((p) => p.id === 
 const listeners = new Set();
 export function onSettings(fn) { listeners.add(fn); }
 export function saveSettings(changedKey) {
-  localStorage.setItem(KEY, JSON.stringify(settings));
-  listeners.forEach((fn) => fn(changedKey));
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { console.error('Einstellungen konnten nicht gespeichert werden', e); }
+  listeners.forEach((fn) => { try { fn(changedKey); } catch (e) { console.error(e); } });
 }
 export function resetSettings() {
   localStorage.removeItem(KEY);

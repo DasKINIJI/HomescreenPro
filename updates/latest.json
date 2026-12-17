@@ -1,11 +1,11 @@
 {
-  "version": "1.3.1",
-  "notes": "Einstellungen: Liste links lässt sich scrollen. Kein voreingestellter Ort mehr, beim ersten Start wird nach der Stadt gefragt.",
-  "pub_date": "2026-12-17T09:50:06Z",
+  "version": "1.4.0",
+  "notes": "Match-Verlauf, Speicher & Treiber, Geburtstage, Lernplaner, Jarvis-Routinen, Ersteinrichtung, Status-Seite, 3 neue Designs, aufgeräumte Einstellungen mit Suche, weniger Last.",
+  "pub_date": "2026-12-17T10:14:11Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUMzenRSY25COTJlS2dUaTVxb3ExNWFqN0hXa2dRSW4zbU9uT1RiRkF5TmE1bjVCWFlzZVNIWjdOVUp2TmlyL2MrMlJKTlBPMFM3ckRmZWY0d0NLd2dFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAwOTk5CWZpbGU6SG9tZXNjcmVlbl8xLjMuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjEKekUzSGhYRkxPb0hzSm9ORTIrYk4rQzRQSXBUYkV2eTl2T2pxNnJCN0xvQzBtRmMvSlBGb0o4MUIyUEVZbThQanlKVXpUTkM1SGZZYWdHajVxbjFUQ0E9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.3.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUZLRVBsOXg5am5qTG9QYkpyZE81QnloVDhiTGRUb09wWHUrdTlRZFFPUjllOHJSbXFlUUFCWGpCdCs0bDlNcndwbG1Hb3JQM0wyZjNoYm1MUCt2cmdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAyNDQ2CWZpbGU6SG9tZXNjcmVlbl8xLjQuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS40LjAKM3NkUGhhanVSZk1keW9pS2JlNzczWnBhanA5OUxZRTRIZFdDSzY5WFhOUHA0KytkdVNMM0NSQTZFM0h3N1dOWnZueE9ybXRscDhITmczNm5HUnR1RGc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.4.0_x64-setup.exe"
     }
   }
 }

@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { esc } from './widgets.js';
 import * as JV from './jarvis.js';
 import { publishStatus } from './friends.js';
+import { birthdaysOn, nextBirthday, logError } from './data14.js';
 
 let ctx = { profile: () => false };
 
@@ -159,6 +160,50 @@ function checkReminders() {
   const before = settings.reminders.length;
   settings.reminders = settings.reminders.filter((r) => r.days?.length || !r.date || r.date >= k);
   if (changed || before !== settings.reminders.length) saveSettings('reminders');
+  checkRoutines(now, hhmm, k);
+}
+
+// ---------------------------------------------------------------- Routinen mit Uhrzeit
+function checkRoutines(now, hhmm, k) {
+  let changed = false;
+  for (const r of settings.routines) {
+    if (!/^\d\d:\d\d$/.test(r.time || '') || r.last === k || r.time > hhmm) continue;
+    if (r.days?.length && !r.days.includes(now.getDay())) continue;
+    r.last = k; changed = true;
+    const [h, m] = r.time.split(':').map(Number);
+    if ((now - new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m)) / 60000 <= 10) JV.runRoutine(r).catch((e) => logError('Routine ' + r.name, e));
+  }
+  if (changed) saveSettings('routines');
+}
+
+// ---------------------------------------------------------------- Geburtstage
+async function checkBirthdays() {
+  const now = new Date();
+  const k = dayKey(now);
+  const h = now.getHours();
+  const idle = isApp ? await invoke('idle_seconds').catch(() => 0) : 0;
+  if (idle > 300) return;
+  // Am Tag selbst (das Morgen-Briefing sagt es schon an, dann nur noch als Hinweis)
+  if (settings.birthdayLast !== k && h >= 7) {
+    const list = birthdaysOn(now);
+    settings.birthdayLast = k; saveSettings('birthdayLast');
+    if (list.length) {
+      const txt = list.map((b) => { const a = nextBirthday(b).age; return `${b.name}${a ? ` (${a})` : ''}`; }).join(' und ');
+      toast(`🎂 Heute hat ${txt} Geburtstag!`);
+      if (settings.jarvis.enabled && settings.briefing.lastDay !== k) JV.announce(`Heute hat ${txt.replace(/ \((\d+)\)/g, ', der $1 wird,').replace(/,$/, '')} Geburtstag. Vergessen Sie nicht zu gratulieren.`);
+    }
+  }
+  // Am Vorabend ab 18 Uhr
+  if (settings.birthdayEve !== k && h >= 18) {
+    const tm = new Date(now); tm.setDate(tm.getDate() + 1);
+    const list = birthdaysOn(tm);
+    settings.birthdayEve = k; saveSettings('birthdayEve');
+    if (list.length) {
+      const names = list.map((b) => b.name).join(' und ');
+      toast(`🎂 Morgen hat ${names} Geburtstag`);
+      if (settings.jarvis.enabled) JV.announce(`Kleiner Hinweis: Morgen hat ${names} Geburtstag.`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- Morgen-Briefing
@@ -226,8 +271,12 @@ async function autoBackup() {
 export function initFeatures(c) {
   ctx = { ...ctx, ...c };
   on('running', checkGame);
-  setInterval(() => { checkReminders(); checkBriefing(); }, 30 * 1000);
-  setTimeout(checkBriefing, 6000);
+  const safe = (name, fn) => () => { try { const r = fn(); r?.catch?.((e) => logError(name, e)); } catch (e) { logError(name, e); } };
+  setInterval(safe('Erinnerungen', checkReminders), 30 * 1000);
+  setInterval(safe('Briefing', checkBriefing), 30 * 1000);
+  setInterval(safe('Geburtstage', checkBirthdays), 5 * 60 * 1000);
+  setTimeout(safe('Briefing', checkBriefing), 6000);
+  setTimeout(safe('Geburtstage', checkBirthdays), 15000);
   setTimeout(autoBackup, 60 * 1000);
   setInterval(autoBackup, 3 * 3600 * 1000);
 }

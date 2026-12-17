@@ -187,7 +187,8 @@ export function eventsOn(day) {
   const ics = state.icsEvents.filter((e) => dayKey(e.date) === key).map((e) => ({
     title: e.title, time: e.allDay ? '' : `${pad(e.date.getHours())}:${pad(e.date.getMinutes())}`, source: e.source,
   }));
-  return [...own, ...ics].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const bd = (settings.birthdays || []).filter((b) => b.date === key.slice(5)).map((b) => ({ title: `🎂 ${b.name}${b.year ? ` (${day.getFullYear() - b.year})` : ''}`, time: '', birthday: true }));
+  return [...bd, ...own, ...ics].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 }
 
 export const pad = (n) => String(n).padStart(2, '0');
@@ -368,14 +369,17 @@ const timers = [];
 export function startPolling() {
   pollStats(); pollMedia(); loadWeather(); pollDiscord(); loadIcs();
   pollNet(); pollPing(); pollTemps(); pollAudio(); loadLeague(); loadStreams();
-  timers.push(setInterval(pollNet, 2000));
-  timers.push(setInterval(pollPing, 5000));
-  timers.push(setInterval(pollTemps, 10000));
-  timers.push(setInterval(pollAudio, 5000));
+  // Laeuft das Fenster versteckt/minimiert, werden Anzeige-Abfragen pausiert (weniger Last).
+  // Spiele-Erkennung (pollDiscord), Wetter und Kalender laufen weiter.
+  const vis = (fn, slow = 1) => { let n = 0; return () => { if (settings.perf?.pauseHidden && document.hidden) return; if (settings.perf?.lowPower && ++n % (slow + 1)) return; fn(); }; };
+  timers.push(setInterval(vis(pollNet), 2000));
+  timers.push(setInterval(vis(pollPing), 5000));
+  timers.push(setInterval(vis(pollTemps), 10000));
+  timers.push(setInterval(vis(pollAudio), 5000));
   timers.push(setInterval(loadLeague, 2 * 60 * 1000));
   timers.push(setInterval(loadStreams, 3 * 60 * 1000));
-  timers.push(setInterval(pollStats, 2000));
-  timers.push(setInterval(pollMedia, 2000));
+  timers.push(setInterval(vis(pollStats), 2000));
+  timers.push(setInterval(vis(pollMedia), 2000));
   timers.push(setInterval(pollDiscord, 15000));
   timers.push(setInterval(loadWeather, 15 * 60 * 1000));
   timers.push(setInterval(loadIcs, 30 * 60 * 1000));

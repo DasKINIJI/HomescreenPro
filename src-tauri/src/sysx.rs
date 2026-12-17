@@ -236,20 +236,23 @@ pub fn clear_icon_cache() {
 fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{:02x}", x)).collect() }
 
 #[cfg(windows)]
-fn extract_png(path: &std::path::Path) -> Option<Vec<u8>> {
+fn extract_png(path: &std::path::Path) -> Option<Vec<u8>> { shell_png(path, 256, true) }
+
+#[cfg(windows)]
+fn shell_png(path: &std::path::Path, size: i32, icon: bool) -> Option<Vec<u8>> {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
-        let hbmp = f.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+        let hbmp = f.GetImage(SIZE { cx: size, cy: size }, if icon { SIIGBF_ICONONLY } else { SIIGBF_THUMBNAILONLY } | SIIGBF_BIGGERSIZEOK).ok()?;
         let mut bm = BITMAP::default();
         GetObjectW(HGDIOBJ(hbmp.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _));
         let (w, h) = (bm.bmWidth, bm.bmHeight);
-        if w <= 0 || h <= 0 || w > 1024 || h > 1024 { let _ = DeleteObject(HGDIOBJ(hbmp.0)); return None; }
+        if w <= 0 || h <= 0 || w > 2048 || h > 2048 { let _ = DeleteObject(HGDIOBJ(hbmp.0)); return None; }
         let mut info = BITMAPINFO::default();
         info.bmiHeader = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() };
         let mut buf = vec![0u8; (w * h * 4) as usize];
@@ -275,3 +278,41 @@ fn extract_png(path: &std::path::Path) -> Option<Vec<u8>> {
 }
 #[cfg(not(windows))]
 fn extract_png(_path: &std::path::Path) -> Option<Vec<u8>> { None }
+#[cfg(not(windows))]
+fn shell_png(_path: &std::path::Path, _size: i32, _icon: bool) -> Option<Vec<u8>> { None }
+
+// ---------------------------------------------------------------- Kleine Vorschaubilder fuer Screenshots
+// Statt 4K-Bilder voll zu laden (ein 4K-Bild braucht entpackt ~33 MB Arbeitsspeicher), holt die
+// Galerie ein kleines Vorschaubild ueber Windows (dasselbe wie im Explorer) und speichert es zwischen.
+static THUMB_DIR: OnceLock<PathBuf> = OnceLock::new();
+pub fn init_thumbs(dir: PathBuf) { let _ = std::fs::create_dir_all(&dir); let _ = THUMB_DIR.set(dir); }
+pub fn media_thumb(path: &std::path::Path) -> Option<String> {
+    use base64::Engine;
+    use sha2::Digest;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !["png", "jpg", "jpeg", "webp", "bmp", "gif", "mp4", "webm", "mov", "mkv"].contains(&ext.as_str()) { return None; }
+    let meta = std::fs::metadata(path).ok()?;
+    let mt = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let key = hex(&sha2::Sha256::digest(format!("t1|{}|{}|{}", path.display(), mt, meta.len()).as_bytes())[..12]);
+    let cache = THUMB_DIR.get().map(|d| d.join(format!("{}.png", key)));
+    let b = match cache.as_ref().and_then(|c| std::fs::read(c).ok()) {
+        Some(b) => b,
+        None => {
+            let b = shell_png(path, 360, false).unwrap_or_default();
+            if let Some(c) = &cache { let _ = std::fs::write(c, &b); }
+            b
+        }
+    };
+    if b.is_empty() { None } else { Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))) }
+}
+/// Alte Vorschaubilder loeschen, damit der Ordner nicht waechst (aelter als 60 Tage)
+pub fn prune_thumbs() {
+    if let Some(d) = THUMB_DIR.get() {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for e in rd.flatten() {
+                let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map(|x| x.as_secs() > 60 * 86400).unwrap_or(false);
+                if old { let _ = std::fs::remove_file(e.path()); }
+            }
+        }
+    }
+}

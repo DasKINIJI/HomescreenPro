@@ -12,7 +12,7 @@ import { WIDGETS5 } from './widgets5.js';
 import { initData14, watchCards, logError } from './data14.js';
 import { runSetup } from './setup.js';
 import { refreshLoungeTop } from './lounge.js';
-import { applyShell } from './layouts.js';
+import { applyShell, currentShell } from './layouts.js';
 import { initFeatures, setMini } from './features.js';
 import { initFriends } from './friends.js';
 import { applyBackground } from './background.js';
@@ -173,6 +173,8 @@ function renderGrid() {
   gridCleanups = [];
   const grid = $('#grid');
   grid.innerHTML = '';
+  // Im Lounge-Aufbau (und in HomescreenPro) ist das Widget-Raster unsichtbar: dann gar nicht erst starten (spart Speicher)
+  if (currentShell() === 'lounge') return;
   for (const w of settings.layout) {
     if (!w.on || !WIDGET_IMPL[w.id]) continue;
     const { card, cleanup } = makeCard(w.id, w.size);
@@ -613,8 +615,8 @@ function init() {
   });
   $('#userName').onclick = editName;
   $('#avatar').onclick = editName;
-  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(() => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); applyEffect(); } }), 600);
-  window.__runSetup = () => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); applyEffect(); } });
+  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(() => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); renderGrid(); applyEffect(); } }), 600);
+  window.__runSetup = () => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); renderGrid(); applyEffect(); } });
   if (isApp) getApps().then((a) => (window.__apps = a));
   window.addEventListener('show-page', (e) => showPage(e.detail));
   on('focus', renderRight);
@@ -735,7 +737,7 @@ function onChange(key) {
   if (['accent', 'background', 'glass', 'scale', 'rightbar', 'theme', 'perf'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
   if (['effect', 'effectAmount', 'snowCaps'].includes(key)) { applyEffect(); renderHero(); }
   if (key === 'layout') renderGrid();
-  if (key === 'shell' || key === 'design') { applyShell(); renderNav(); setTimeout(applyEffect, 50); }
+  if (key === 'shell' || key === 'design') { applyShell(); renderGrid(); renderNav(); setTimeout(applyEffect, 50); }
   if (key === 'pro') applyShell();
   if (key === 'profiles') { if (!settings.profiles.find((p) => p.id === settings.activeProfile)) { settings.activeProfile = settings.profiles[0].id; settings.layout = settings.profiles[0].layout; saveSettings('layout'); } renderProfiles(); renderGrid(); lastAuto = null; checkAutoProfile(true); }
   if (key === 'name' || key === 'brand') { renderUser(); renderHero(); }

@@ -29,8 +29,41 @@ struct AppState {
     pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
 }
 
+/// Weniger Arbeitsspeicher, solange das Fenster versteckt ist: WebView2 darf Speicher
+/// abgeben (MemoryUsageTargetLevel), und das Programm gibt ungenutzte Seiten frei.
+/// Betrifft nur das eigene Programm, keine anderen Prozesse.
+#[cfg(windows)]
+fn mem_low(w: &tauri::WebviewWindow, low: bool) {
+    let _ = w.with_webview(move |wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
+        use windows_core_062::Interface;
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(c19) = core.cast::<ICoreWebView2_19>() {
+                let _ = c19.SetMemoryUsageTargetLevel(if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL });
+            }
+        }
+    });
+    if low {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            unsafe {
+                use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        });
+    }
+}
+#[cfg(not(windows))]
+fn mem_low(_w: &tauri::WebviewWindow, _low: bool) {}
+
+fn hide_main_window(w: &tauri::WebviewWindow) {
+    let _ = w.hide();
+    mem_low(w, true);
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        mem_low(&w, false);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -43,7 +76,7 @@ fn toggle_main(app: &AppHandle) {
         let minimized = w.is_minimized().unwrap_or(false);
         let focused = w.is_focused().unwrap_or(false);
         if visible && !minimized && focused {
-            let _ = w.hide();
+            hide_main_window(&w);
         } else {
             show_main(app);
         }
@@ -790,6 +823,7 @@ fn mini_mode(app: AppHandle, on: bool, bottom: bool, height: f64) {
             let _ = w.set_position(tauri::LogicalPosition::new(pos.x, y));
         }
         let _ = w.set_always_on_top(true);
+        mem_low(&w, false);
         let _ = w.show();
     } else {
         let _ = w.set_always_on_top(false);
@@ -813,6 +847,13 @@ async fn game_icon(target: String, args: Option<String>) -> Option<String> {
 }
 #[tauri::command]
 fn game_icon_reset() { sysx::clear_icon_cache(); }
+/// Kleines Vorschaubild fuer ein Bild/Video der Galerie (nur aus freigegebenen Ordnern)
+#[tauri::command]
+async fn media_thumb(app: AppHandle, path: String) -> Option<String> {
+    let p = std::path::PathBuf::from(&path);
+    if !app.asset_protocol_scope().is_allowed(&p) { return None; }
+    tauri::async_runtime::spawn_blocking(move || sysx::media_thumb(&p)).await.ok().flatten()
+}
 #[tauri::command]
 async fn gpu_drivers() -> Vec<sysx::GpuDriver> {
     tauri::async_runtime::spawn_blocking(sysx::gpu_drivers).await.unwrap_or_default()
@@ -866,7 +907,7 @@ fn minimize_window(app: AppHandle) {
 #[tauri::command]
 fn hide_window(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.hide();
+        hide_main_window(&w);
     }
 }
 
@@ -906,6 +947,8 @@ fn main() {
                 speech::init(res.join("speech"), data.join("models"));
                 play::init(data.join("sounds"));
                 sysx::init_icons(data.join("icons"));
+                sysx::init_thumbs(data.join("thumbs"));
+                std::thread::spawn(sysx::prune_thumbs);
             }
             let eh = app.handle().clone();
             speech::set_error_handler(move |e| {
@@ -950,12 +993,16 @@ fn main() {
             // Schliessen versteckt das Fenster nur (Beenden geht ueber das Tray-Menue)
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                match window.app_handle().get_webview_window("main") {
+                    Some(w) => hide_main_window(&w),
+                    None => { let _ = window.hide(); }
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
             game_icon,
             game_icon_reset,
+            media_thumb,
             system_stats,
             process_running,
             media_info,

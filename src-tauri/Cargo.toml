@@ -1,6 +1,6 @@
 [package]
 name = "homescreen"
-version = "1.7.0"
+version = "1.7.1"
 description = "Homescreen - Dashboard fuer Windows"
 edition = "2021"
 
@@ -28,6 +28,8 @@ png = "0.18"
 nvml-wrapper = "0.13"
 rodio = "0.20"
 windows-core = "0.61"
+windows-core-062 = { package = "windows-core", version = "0.62" }
+webview2-com = "0.39"
 windows-collections = "0.2"
 windows = { version = "0.61", features = [
   "Foundation",
@@ -45,6 +47,7 @@ windows = { version = "0.61", features = [
   "Win32_Devices_FunctionDiscovery",
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_System_Registry",
+  "Win32_System_Threading",
   "Win32_System_SystemInformation",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",

@@ -35,6 +35,23 @@ function weekDays(offset = 0) {
 const sumObj = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
 
 // Serie (Tage in Folge, an denen das Ziel erreicht wurde)
+// Kleine Vorschaubilder statt voller Bilder (ein 4K-Screenshot braucht entpackt ~33 MB).
+const THUMBS = new Map();
+async function loadThumbs(root) {
+  for (const img of root.querySelectorAll('img[data-thumb]')) {
+    const p = img.dataset.thumb;
+    let src = THUMBS.get(p);
+    if (src === undefined) {
+      try { src = (await invoke('media_thumb', { path: p })) || ''; } catch { src = ''; }
+      THUMBS.set(p, src);
+      if (THUMBS.size > 300) THUMBS.delete(THUMBS.keys().next().value);
+    }
+    if (!img.isConnected) return;
+    img.src = src || fileSrc(p);
+    if (!src && /\.(mp4|webm|mov|mkv)$/i.test(p)) img.removeAttribute('src');
+  }
+}
+
 export function habitStreak(h) {
   let n = 0;
   const d = new Date();
@@ -209,10 +226,11 @@ export const WIDGETS3 = {
         }
         body.innerHTML = `<div class="gal ${opts?.full ? 'full' : ''}">${L.map((m, i) => `
           <button class="gal-it" data-i="${i}" title="${esc(m.name)} · ${new Date(m.modified).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}">
-            ${m.video ? `<video src="${esc(fileSrc(m.path))}#t=1" preload="metadata" muted></video><span class="vid">${icon('play')}</span>` : `<img src="${esc(fileSrc(m.path))}" loading="lazy" alt="">`}
+            ${isApp ? `<img data-thumb="${esc(m.path)}" alt="">${m.video ? `<span class="vid">${icon('play')}</span>` : ''}` : m.video ? `<video src="${esc(fileSrc(m.path))}#t=1" preload="metadata" muted></video><span class="vid">${icon('play')}</span>` : `<img src="${esc(fileSrc(m.path))}" loading="lazy" alt="">`}
           </button>`).join('')}</div>
           ${!opts?.full && list().length > 9 ? `<div class="drop-hint">${list().length} Dateien · <a href="#" data-all>alle anzeigen</a></div>` : ''}`;
         body.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => lightbox(L, +b.dataset.i)));
+        loadThumbs(body);
         const all = body.querySelector('[data-all]');
         if (all) all.onclick = (e) => { e.preventDefault(); window.dispatchEvent(new CustomEvent('show-page', { detail: 'gallery' })); };
       };

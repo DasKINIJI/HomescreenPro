@@ -191,6 +191,13 @@ Die Stile (Klassisch, Milchglas, Neon, Klar) und die Akzentfarbe lassen sich mit
   - Jede Szene kann einzeln ausgeschaltet werden.
 - **Discord-Tasten (Jarvis „Discord stumm“)**: Ins Feld klicken und einfach die Taste drücken, z. B. ^ oder Num /. Entf löscht das Feld.
 
+## 4i. Version 1.7.1: Weniger Arbeitsspeicher
+
+- Die Sprach-KI (Jarvis) wird nach Leerlauf aus dem Speicher genommen: mit Aktivierungswort nach 15 Minuten ohne gesprochenen Satz, sonst nach 3 Minuten. Der erste Satz danach braucht 1 bis 3 Sekunden länger.
+- Screenshots werden als kleine Vorschaubilder geladen statt in voller Größe. Erst beim Öffnen kommt das ganze Bild.
+- Im Layout „Lounge“ und in HomescreenPro laufen die unsichtbaren Widgets nicht mehr im Hintergrund.
+- Ist das Fenster versteckt (Strg + Alt + H oder Schließen), gibt das Programm Speicher an Windows zurück.
+
 ## 5. Sicherung
 
 Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei Schlüssel sind darin nur enthalten, wenn „Schlüssel mitsichern“ an ist.

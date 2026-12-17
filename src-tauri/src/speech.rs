@@ -326,8 +326,47 @@ struct Rec(*const ffi::OfflineRecognizer);
 unsafe impl Send for Rec {}
 static REC: Mutex<Option<Rec>> = Mutex::new(None);
 
+// ---- Speicher sparen: Modelle nach Leerlauf wieder entladen (das Erkennungsmodell braucht
+// mehrere hundert MB). Beim naechsten Satz wird es automatisch neu geladen (dauert 1–3 s).
+static REC_USED: AtomicU64 = AtomicU64::new(0);
+static TTS_USED: AtomicU64 = AtomicU64::new(0);
+static JANITOR: std::sync::Once = std::sync::Once::new();
+const REC_IDLE_LISTEN: u64 = 15 * 60; // mit Aktivierungswort: nach 15 Min. ohne gesprochenen Satz
+const REC_IDLE: u64 = 3 * 60; // ohne Aktivierungswort: nach 3 Min.
+const TTS_IDLE: u64 = 5 * 60;
+fn now_s() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+fn start_janitor() {
+    JANITOR.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(60));
+            let n = now_s();
+            let rec_limit = if WAKE.lock().map(|w| w.is_some()).unwrap_or(false) { REC_IDLE_LISTEN } else { REC_IDLE };
+            if n.saturating_sub(REC_USED.load(Ordering::SeqCst)) > rec_limit { unload_rec(); }
+            if n.saturating_sub(TTS_USED.load(Ordering::SeqCst)) > TTS_IDLE { unload_tts(); }
+        });
+    });
+}
+fn unload_rec() {
+    if let (Ok(a), Ok(mut g)) = (api(), REC.lock()) {
+        if let Some(r) = g.take() {
+            unsafe { (a.SherpaOnnxDestroyOfflineRecognizer)(r.0) };
+            log("Spracherkennung entladen (Leerlauf)");
+        }
+    }
+}
+fn unload_tts() {
+    if let (Ok(a), Ok(mut g)) = (api(), TTS.lock()) {
+        if let Some(t) = g.take() {
+            unsafe { (a.SherpaOnnxDestroyOfflineTts)(t.p) };
+            log("Stimme entladen (Leerlauf)");
+        }
+    }
+}
+
 fn with_rec<T>(f: impl FnOnce(&ffi::Api, *const ffi::OfflineRecognizer) -> T) -> Result<T, String> {
     let a = api()?;
+    REC_USED.store(now_s(), Ordering::SeqCst);
+    start_janitor();
     let mut g = REC.lock().map_err(|_| "lock")?;
     if g.is_none() {
         if !asr_installed() {
@@ -401,6 +440,8 @@ pub fn speak(text: &str, voice: &str, speed: f32) -> Result<Vec<u8>, String> {
     if !voice_installed(v) {
         return Err("NO_VOICE".into());
     }
+    TTS_USED.store(now_s(), Ordering::SeqCst);
+    start_janitor();
     let mut g = TTS.lock().map_err(|_| "lock")?;
     if g.as_ref().map(|t| t.id != voice).unwrap_or(true) {
         if let Some(old) = g.take() {
@@ -586,6 +627,7 @@ pub fn stop_listening() {
     *WAKE.lock().unwrap() = None;
     *COMMAND.lock().unwrap() = None;
     MIC_GEN.fetch_add(1, Ordering::SeqCst);
+    REC_USED.store(0, Ordering::SeqCst); // beim naechsten Pruefen entladen
 }
 
 /// Wartet auf den naechsten gesprochenen Satz (fuer Befehle ohne Aktivierungswort).

@@ -272,7 +272,10 @@ function tabHtml(tab) {
             Hinweis: Bei der kostenlosen Stufe darf Google die Anfragen zur Verbesserung seiner Dienste nutzen. Sag Jarvis darum nichts Privates.</div>`
         + row('Claude-Schlüssel', 'Am klügsten, kostet aber Guthaben (meist unter einem Cent pro Frage).', `<input class="input" id="jvKey_claude" type="password" value="${esc(j.apiKey)}" placeholder="sk-ant-…"> <button class="btn small" data-test="claude">Prüfen</button>`)
         + `<div class="help"><b>Claude-Schlüssel:</b> <code>console.anthropic.com</code> → Konto anlegen → unter „Billing“ Guthaben aufladen → „API Keys“ → „Create Key“. Alle Schlüssel bleiben nur auf diesem PC gespeichert.</div>
-          <div class="help"><b>Datenschutz:</b> Das Aktivierungswort erkennt Windows direkt auf deinem PC, es wird nichts aufgenommen oder gespeichert. Erst nach „${esc(j.wake || 'Jarvis')}“ wird dein Befehl erkannt (mit der Windows-Spracherkennung). Ohne KI-Gehirn bleibt alles auf dem PC. Mit KI-Gehirn geht nur der erkannte Satz als Text an den gewählten Anbieter, nie eine Aufnahme deiner Stimme. Solange der Punkt bei „${esc(j.wake || 'Jarvis')}“ unten links leuchtet, hört das Mikrofon auf das Aktivierungswort.</div>`;
+`
+        + row('Privat-Modus für die KI', 'An = Jarvis schickt dem KI-Anbieter nur deinen Satz und die Liste deiner Spiele. Dein Name, Gemerktes, Erinnerungen, Schulfächer, Wetter-Ort und das laufende Lied bleiben auf dem PC. Jarvis kennt dich dann aber weniger gut.', `<label class="switch"><input type="checkbox" id="jvPrivate" ${j.aiPrivate ? 'checked' : ''}><span></span></label>`)
+        + `<div class="help"><b>Was geht an die KI?</b> Nur wenn du Jarvis etwas fragst, das er nicht selbst kann, und ein KI-Gehirn eingerichtet ist. Dann bekommt der Anbieter: deinen Satz als Text, die letzten Sätze des Gesprächs und die Namen deiner Spiele und Programme${j.aiPrivate ? '.' : ', außerdem deinen Namen, was Jarvis sich gemerkt hat, deine Erinnerungen, Routinen-Namen, Schulfächer, deinen Wetter-Ort und das laufende Lied. Mit dem Privat-Modus oben lässt sich das abschalten.'}</div>
+          <div class="help"><b>Datenschutz:</b> Das Aktivierungswort und deine Befehle werden direkt auf deinem PC erkannt, es wird nichts aufgenommen oder gespeichert. Ohne KI-Gehirn bleibt alles auf dem PC. Mit KI-Gehirn geht nur der erkannte Satz als Text an den gewählten Anbieter, nie eine Aufnahme deiner Stimme. Solange der Punkt bei „${esc(j.wake || 'Jarvis')}“ unten links leuchtet, hört das Mikrofon auf das Aktivierungswort.</div>`;
       break;
     }
     case 'focus':
@@ -490,10 +493,11 @@ function tabHtml(tab) {
           <div class="help">Beim Übernehmen werden nur Aussehen und Widget-Anordnung ersetzt. Deine Notizen, Termine, Spiele und Accounts bleiben.</div>
           <div class="section-label">Sicherung</div>`
         + row('Automatisch sichern', 'Einmal am Tag eine Sicherung von Einstellungen, Notizen, Terminen, To-dos, Spielzeit und Layout. Die letzten 10 werden behalten.', `<label class="switch"><input type="checkbox" id="bkAuto" ${settings.backup.auto ? 'checked' : ''}><span></span></label>`)
-        + row('Sicherungs-Ordner', 'Leer = automatisch: dein OneDrive-Ordner (dann liegt die Sicherung kostenlos auch in der Cloud), sonst Dokumente.', `<input class="input" id="bkDir" value="${esc(settings.backup.dir)}" placeholder="automatisch" style="width:260px">`)
+        + row('Sicherungs-Ordner', 'Leer = automatisch: Dokumente\\Homescreen-Sicherung. Du kannst auch einen OneDrive-Ordner eintragen, dann liegt die Sicherung zusätzlich in der Cloud.', `<input class="input" id="bkDir" value="${esc(settings.backup.dir)}" placeholder="automatisch" style="width:260px">`)
         + row('Jetzt sichern', settings.backup.last ? 'Letzte Sicherung: ' + new Date(settings.backup.last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : 'Noch keine Sicherung.', `<div style="display:flex;gap:6px"><button class="btn primary" id="bkNow">${icon('download')} Sichern</button><button class="btn" id="bkOpen">${icon('folder')} Ordner öffnen</button></div>`)
         + `<div class="bk-list" id="bkList"></div>`
-        + `<div class="help">Achtung: Die Sicherung enthält auch deine eingetragenen Schlüssel (z. B. Groq oder Riot). Gib die Datei darum nicht weiter. Zum Teilen des Aussehens ist der Design-Code oben da.</div>`
+        + row('Schlüssel mitsichern', 'Aus = API-Schlüssel (Groq, Gemini, Claude, Riot, HenrikDev), Freunde-Code und Online-Kalender-Links kommen nicht in die Sicherung. Beim Wiederherstellen bleiben deine aktuellen Schlüssel erhalten.', `<label class="switch"><input type="checkbox" id="bkKeys" ${settings.backup.withKeys ? 'checked' : ''}><span></span></label>`)
+        + `<div class="help">${settings.backup.withKeys ? 'Achtung: Die Sicherung enthält deine Schlüssel. Gib die Datei darum nicht weiter und lege sie nicht in einen geteilten Ordner.' : 'Die Sicherung enthält keine Schlüssel.'} Zum Teilen des Aussehens ist der Design-Code oben da.</div>`
         + row('Als Datei herunterladen', 'Lädt eine .json-Datei in den Downloads-Ordner.', `<button class="btn" id="exp">${icon('download')} Exportieren</button>`)
         + row('Wiederherstellen', 'Eine gesicherte .json-Datei laden.', `<label class="btn">${icon('upload')} Importieren<input type="file" id="imp" accept=".json" hidden></label>`)
         + row('Zurücksetzen', 'Alle Einstellungen auf Anfang (Notizen und Termine bleiben).', `<button class="btn danger" id="reset">Zurücksetzen</button>`);
@@ -850,6 +854,7 @@ function bind(tab) {
     };
     const brainSel = $('#jvBrain');
     brainSel.value = j.brain || '';
+    $('#jvPrivate').onchange = (e) => { j.aiPrivate = e.target.checked; saveJ(); toast(j.aiPrivate ? 'Privat-Modus an: Persönliches bleibt auf dem PC' : 'Privat-Modus aus'); };
     brainSel.onchange = () => { j.brain = brainSel.value; saveJ(); toast(j.brain === 'local' ? 'Jarvis nutzt nur die festen Befehle' : 'Gehirn gespeichert'); };
     const field = (p) => (p === 'claude' ? 'apiKey' : p + 'Key');
     for (const p of ['groq', 'gemini', 'claude']) {
@@ -1107,6 +1112,7 @@ function bind(tab) {
     $('#dsApply').onclick = () => applyCode($('#dsCode').value);
     $('#dsImp').onchange = async (e) => { const f = e.target.files[0]; if (f) applyCode(await f.text()); };
     $('#bkAuto').onchange = (e) => { settings.backup.auto = e.target.checked; saveSettings('backup'); };
+    $('#bkKeys').onchange = (e) => { settings.backup.withKeys = e.target.checked; saveSettings('backup'); toast(e.target.checked ? 'Schlüssel kommen ab jetzt mit in die Sicherung. Datei nicht weitergeben!' : 'Sicherungen enthalten ab jetzt keine Schlüssel mehr'); };
     $('#bkDir').onchange = (e) => { settings.backup.dir = e.target.value.trim(); saveSettings('backup'); drawBk(); };
     const bkDir = async () => settings.backup.dir || (await invoke('backup_default_dir').catch(() => ''));
     const drawBk = async () => {

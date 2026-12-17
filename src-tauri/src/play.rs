@@ -186,12 +186,10 @@ pub fn send_keys(_combo: &str) -> Result<(), String> {
 
 /// Standard-Ordner: OneDrive (falls vorhanden, dann landet die Sicherung automatisch
 /// kostenlos in der Cloud), sonst Dokumente.
+/// Standard-Ordner: Dokumente\Homescreen-Sicherung (bis 1.5.0 war es OneDrive, also die Cloud).
 pub fn backup_default_dir() -> String {
     let home = std::env::var("USERPROFILE").unwrap_or_default();
-    let base = std::env::var("OneDrive").ok().filter(|p| Path::new(p).is_dir())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(&home).join("Documents"));
-    base.join("Homescreen-Sicherung").to_string_lossy().to_string()
+    PathBuf::from(&home).join("Documents").join("Homescreen-Sicherung").to_string_lossy().to_string()
 }
 
 #[derive(Serialize)]

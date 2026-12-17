@@ -121,8 +121,8 @@ const ASR_FILES: &[DlFile] = &[
     DlFile { name: "encoder.int8.onnx", size: 653312901, sha256: "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8" },
     DlFile { name: "decoder.int8.onnx", size: 11845274, sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5" },
     DlFile { name: "joiner.int8.onnx", size: 6355277, sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98" },
-    DlFile { name: "tokens.txt", size: 93939, sha256: "" },
-    DlFile { name: "bpe.vocab", size: 117408, sha256: "" },
+    DlFile { name: "tokens.txt", size: 93939, sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d" },
+    DlFile { name: "bpe.vocab", size: 117408, sha256: "41d5e71b3591642eff088151efd7acd4e750124cc0054c8ba9fa3245187a4804" },
 ];
 
 #[derive(Serialize, Clone)]
@@ -139,20 +139,25 @@ struct VoiceDef {
     desc: &'static str,
     onnx: DlFile,
     tokens: u64,
+    tokens_sha: &'static str,
 }
 const VOICES: &[VoiceDef] = &[
-    VoiceDef { id: "thorsten-high", name: "Thorsten", desc: "männlich, sehr natürlich (empfohlen)", onnx: DlFile { name: "de_DE-thorsten-high.onnx", size: 113895328, sha256: "d3d0f8fc180fd28b64a286452572e4ea0716e45ac068ee6ee678f89777034e39" }, tokens: 921 },
-    VoiceDef { id: "miro-high", name: "Miro", desc: "männlich, ruhig", onnx: DlFile { name: "de_DE-miro-high.onnx", size: 63153773, sha256: "498bd13123b6e909ed177b982cb99e5e04a9d510eb81ffaba5c643bce5f446aa" }, tokens: 954 },
-    VoiceDef { id: "karlsson-low", name: "Karlsson", desc: "männlich, tief", onnx: DlFile { name: "de_DE-karlsson-low.onnx", size: 63104653, sha256: "8839435e5e51db084a479a2b78440227589e0aa3a87027ebc3b37c49826bb831" }, tokens: 763 },
-    VoiceDef { id: "dii-high", name: "Dii", desc: "weiblich, klar", onnx: DlFile { name: "de_DE-dii-high.onnx", size: 63153773, sha256: "5c7651b27528698f4d2c2dee443fbe1f8765eef166daba85c147480ef143652a" }, tokens: 954 },
-    VoiceDef { id: "kerstin-low", name: "Kerstin", desc: "weiblich", onnx: DlFile { name: "de_DE-kerstin-low.onnx", size: 63104653, sha256: "c68bd25ba1cf1a0e92844a72615a5739b94eb176220dd4b229e05a2187c65789" }, tokens: 763 },
-    VoiceDef { id: "ramona-low", name: "Ramona", desc: "weiblich", onnx: DlFile { name: "de_DE-ramona-low.onnx", size: 63104653, sha256: "80c84ca1829bea263930133f7b495c6de2b79fd689df82532cb1fc1974860b54" }, tokens: 763 },
+    VoiceDef { id: "thorsten-high", name: "Thorsten", desc: "männlich, sehr natürlich (empfohlen)", onnx: DlFile { name: "de_DE-thorsten-high.onnx", size: 113895328, sha256: "d3d0f8fc180fd28b64a286452572e4ea0716e45ac068ee6ee678f89777034e39" }, tokens: 921, tokens_sha: "87c8ef66eae5473ed0cc0366b3964c736ca6c5f676c979522ea31234e47430b9" },
+    VoiceDef { id: "miro-high", name: "Miro", desc: "männlich, ruhig", onnx: DlFile { name: "de_DE-miro-high.onnx", size: 63153773, sha256: "498bd13123b6e909ed177b982cb99e5e04a9d510eb81ffaba5c643bce5f446aa" }, tokens: 954, tokens_sha: "620e1aecf1a68fea3ba5850d137b0138fa2037c9b372dad13b95a2a215d0849a" },
+    VoiceDef { id: "karlsson-low", name: "Karlsson", desc: "männlich, tief", onnx: DlFile { name: "de_DE-karlsson-low.onnx", size: 63104653, sha256: "8839435e5e51db084a479a2b78440227589e0aa3a87027ebc3b37c49826bb831" }, tokens: 763, tokens_sha: "42d1a69ed2b91a51928a711aa228ed9f3dc021c6d359a3e9c4f37eb1d20f80bd" },
+    VoiceDef { id: "dii-high", name: "Dii", desc: "weiblich, klar", onnx: DlFile { name: "de_DE-dii-high.onnx", size: 63153773, sha256: "5c7651b27528698f4d2c2dee443fbe1f8765eef166daba85c147480ef143652a" }, tokens: 954, tokens_sha: "620e1aecf1a68fea3ba5850d137b0138fa2037c9b372dad13b95a2a215d0849a" },
+    VoiceDef { id: "kerstin-low", name: "Kerstin", desc: "weiblich", onnx: DlFile { name: "de_DE-kerstin-low.onnx", size: 63104653, sha256: "c68bd25ba1cf1a0e92844a72615a5739b94eb176220dd4b229e05a2187c65789" }, tokens: 763, tokens_sha: "42d1a69ed2b91a51928a711aa228ed9f3dc021c6d359a3e9c4f37eb1d20f80bd" },
+    VoiceDef { id: "ramona-low", name: "Ramona", desc: "weiblich", onnx: DlFile { name: "de_DE-ramona-low.onnx", size: 63104653, sha256: "80c84ca1829bea263930133f7b495c6de2b79fd689df82532cb1fc1974860b54" }, tokens: 763, tokens_sha: "42d1a69ed2b91a51928a711aa228ed9f3dc021c6d359a3e9c4f37eb1d20f80bd" },
 ];
 
 fn asr_dir() -> Result<PathBuf, String> {
     Ok(paths()?.models.join("asr-parakeet-v3"))
 }
 fn voice_dir(id: &str) -> Result<PathBuf, String> {
+    // Nur Ordner bekannter Stimmen (kein "../" aus der Oberflaeche)
+    if !VOICES.iter().any(|v| v.id == id) {
+        return Err("Unbekannte Stimme".into());
+    }
     Ok(paths()?.models.join("voices").join(id))
 }
 fn complete(dir: &Path, files: &[(&str, u64)]) -> bool {
@@ -205,7 +210,7 @@ pub fn download(what: &str, progress: impl Fn(u64, u64)) -> Result<(), String> {
         (ASR_REPO.into(), asr_dir()?, ASR_FILES.iter().map(|f| (f.name, f.size, f.sha256)).collect())
     } else if let Some(id) = what.strip_prefix("voice:") {
         let v = VOICES.iter().find(|v| v.id == id).ok_or("Unbekannte Stimme")?;
-        (format!("csukuangfj/vits-piper-de_DE-{}", v.id), voice_dir(v.id)?, vec![(v.onnx.name, v.onnx.size, v.onnx.sha256), ("tokens.txt", v.tokens, "")])
+        (format!("csukuangfj/vits-piper-de_DE-{}", v.id), voice_dir(v.id)?, vec![(v.onnx.name, v.onnx.size, v.onnx.sha256), ("tokens.txt", v.tokens, v.tokens_sha)])
     } else {
         return Err("Unbekannter Download".into());
     };
@@ -273,6 +278,8 @@ pub fn delete(what: &str) -> Result<(), String> {
         *REC.lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(asr_dir()?);
     } else if let Some(id) = what.strip_prefix("voice:") {
+        // Nur bekannte Stimmen: verhindert, dass ein Name wie "../.." fremde Ordner loescht
+        let id = VOICES.iter().find(|v| v.id == id).ok_or("Unbekannte Stimme")?.id;
         let mut t = TTS.lock().unwrap();
         if t.as_ref().map(|x| x.id == id).unwrap_or(false) {
             *t = None;

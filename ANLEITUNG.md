@@ -136,7 +136,7 @@ Kostenlos gibt es bei Groq etwa 300 Befehle am Tag. Ist das Limit erreicht oder 
 
 **Freunde:** Widget, das zeigt, was deine Freunde gerade spielen. Einer erstellt unter Einstellungen → Freunde einen Gruppen-Code und schickt ihn an die anderen. Geteilt werden nur Name und Spiel, verschlüsselt mit dem Code. Standardmäßig aus.
 
-**Sicherung:** Einmal am Tag automatisch in den Ordner „Homescreen-Sicherung“ in deinem OneDrive (dann liegt sie kostenlos auch in der Cloud), sonst in Dokumente. Wiederherstellen mit einem Klick unter Einstellungen → Sichern & Teilen.
+**Sicherung:** Einmal am Tag automatisch in den Ordner „Dokumente\Homescreen-Sicherung“ (ab 1.5.1; vorher OneDrive). API-Schlüssel, Freunde-Code und Kalender-Links kommen nur mit hinein, wenn du „Schlüssel mitsichern“ einschaltest. Wiederherstellen mit einem Klick unter Einstellungen → Sichern & Teilen.
 
 ## 4e. Neu in Version 1.4
 
@@ -171,7 +171,9 @@ Die Stile (Klassisch, Milchglas, Neon, Klar) und die Akzentfarbe lassen sich mit
 
 ## 5. Sicherung
 
-Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei.
+Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei Schlüssel sind darin nur enthalten, wenn „Schlüssel mitsichern“ an ist.
+
+**Datenschutz bei Jarvis:** Unter Einstellungen → Jarvis steht, was an den KI-Anbieter geht. Mit dem „Privat-Modus für die KI“ bleiben Name, Gemerktes, Erinnerungen, Wetter-Ort und das laufende Lied auf dem PC.
 
 ## 6. Deinstallieren
 

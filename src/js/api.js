@@ -76,7 +76,7 @@ function mock(cmd, args, options) {
     case 'sound_save': return (options?.headers?.['x-id'] || 'x') + '.' + (options?.headers?.['x-ext'] || 'mp3');
     case 'sound_play': case 'sound_stop': case 'sound_delete': case 'mini_mode': case 'open_folder': return null;
     case 'send_keys': return null;
-    case 'backup_default_dir': return 'C:\\Users\\Name\\OneDrive\\Homescreen-Sicherung';
+    case 'backup_default_dir': return 'C:\\Users\\Name\\Documents\\Homescreen-Sicherung';
     case 'backup_list': return [{ name: 'auto-sicherung-2026-12-16_09-00-00.json', path: 'x', size: 48211, modified: Date.now() - 3600e3 }];
     case 'backup_save': return 'C:\\Users\\Name\\OneDrive\\Homescreen-Sicherung\\sicherung-jetzt.json';
     case 'http_request': return window.__mockHttp ? window.__mockHttp(args) : [0, ''];

@@ -62,7 +62,7 @@ const DEFAULTS = {
   gallery: { dirs: [] },
   spotify: { clientId: '', pinned: [] },
   rightMode: 'today',
-  jarvis: { enabled: false, wake: 'Jarvis', title: 'Sir', voice: '', rate: 1.05, pitch: 0.95, sens: 0.5, chime: true, apiKey: '', brain: '', groqKey: '', geminiKey: '' },
+  jarvis: { enabled: false, wake: 'Jarvis', title: 'Sir', voice: '', rate: 1.05, pitch: 0.95, sens: 0.5, chime: true, apiKey: '', brain: '', groqKey: '', geminiKey: '', aiPrivate: false },
   shortcuts: [],
   focus: { withPomodoro: true, dnd: true, muteDiscord: false, hidePanel: true },
   gamemode: { enabled: true, calm: true, pausePolls: true, mini: false, startDiscord: false, startSpotify: false, profile: '' },
@@ -73,7 +73,7 @@ const DEFAULTS = {
   discordKeys: { mute: 'Strg+Umschalt+Alt+F9', deafen: 'Strg+Umschalt+Alt+F10', leave: 'Strg+Umschalt+Alt+F11' },
   friends: { enabled: false, code: '', me: '', notify: true },
   soundpad: { sounds: [], device: '', monitor: true, volume: 0.8 },
-  backup: { auto: true, dir: '', keep: 10, last: '' },
+  backup: { auto: true, dir: '', keep: 10, last: '', withKeys: false },
   birthdays: [],
   birthdayLast: '',
   birthdayEve: '',
@@ -213,11 +213,26 @@ export const events = load(EKEY, []);
 export function saveEvents() { localStorage.setItem(EKEY, JSON.stringify(events)); }
 
 // ---------- Export / Import (Sicherung) ----------
-export function exportAll() {
-  return JSON.stringify({ settings, notes, events, todos, playtime, alarms, habits, usage, version: 3 }, null, 2);
+// Geheime Werte: API-Schluessel, Gruppen-Code der Freunde und private Kalender-Links.
+// Sie kommen nur mit in die Sicherung, wenn man das ausdruecklich einschaltet.
+const SECRETS = [['riot', 'apiKey'], ['valorant', 'apiKey'], ['jarvis', 'apiKey'], ['jarvis', 'groqKey'], ['jarvis', 'geminiKey'], ['friends', 'code']];
+export function exportAll(withSecrets = !!settings.backup?.withKeys) {
+  const s = JSON.parse(JSON.stringify(settings));
+  if (!withSecrets) {
+    for (const [a, b] of SECRETS) if (s[a] && b in s[a]) s[a][b] = '';
+    s.icsUrls = [];
+    s.secretsRemoved = true;
+  }
+  return JSON.stringify({ settings: s, notes, events, todos, playtime, alarms, habits, usage, version: 3 }, null, 2);
 }
 export function importAll(text) {
   const data = JSON.parse(text);
+  if (data.settings?.secretsRemoved) {
+    // Sicherung ohne Schluessel: die aktuell eingetragenen Schluessel behalten
+    for (const [a, b] of SECRETS) if (data.settings[a] && settings[a]?.[b] && !data.settings[a][b]) data.settings[a][b] = settings[a][b];
+    if (!data.settings.icsUrls?.length) data.settings.icsUrls = settings.icsUrls || [];
+  }
+  if (data.settings) delete data.settings.secretsRemoved;
   if (data.settings) localStorage.setItem(KEY, JSON.stringify(data.settings));
   if (data.notes) localStorage.setItem(NKEY, JSON.stringify(data.notes));
   if (data.events) localStorage.setItem(EKEY, JSON.stringify(data.events));

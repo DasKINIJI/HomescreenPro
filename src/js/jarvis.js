@@ -734,7 +734,9 @@ const TOOL_CMD = {
 };
 
 function systemPrompt() {
-  const who = settings.name || 'der Nutzer';
+  // Privat-Modus: nur das Noetigste an den KI-Anbieter (Satz + Spiele-Liste fuer open_app)
+  const priv = !!J().aiPrivate;
+  const who = (!priv && settings.name) || 'der Nutzer';
   const now = new Date();
   const w = state.weather?.current;
   const md = state.media;
@@ -748,14 +750,14 @@ function systemPrompt() {
     + 'Gibt es für eine gewünschte Aktion keine passende Funktion, antworte genau: „Das kann ich leider nicht.“ Behaupte nie, etwas getan zu haben, ohne eine Funktion aufzurufen. '
     + 'Fragen und Plaudereien beantwortest du selbst, kurz. Für aktuelle Nachrichten oder Live-Daten hast du keinen Internetzugang. '
     + (names.length ? `Spiele und Programme auf dem PC: ${names.join(', ')}. ` : '')
-    + (settings.memory.length ? `Das hast du dir über ${who} gemerkt: ${settings.memory.slice(-25).map((x) => x.text).join('; ')}. ` : '')
+    + (priv ? '' : (settings.memory.length ? `Das hast du dir über ${who} gemerkt: ${settings.memory.slice(-25).map((x) => x.text).join('; ')}. ` : '')
     + (settings.reminders.length ? `Gespeicherte Erinnerungen: ${settings.reminders.slice(0, 15).map((r) => FX.reminderText(r)).join('; ')}. ` : '')
     + (settings.routines.length ? `Routinen (mit routine starten): ${settings.routines.map((r) => r.name).filter(Boolean).join(', ')}. ` : '')
-    + (settings.study.subjects.length ? `Schulfächer: ${settings.study.subjects.map((x) => x.name).join(', ')}. ` : '')
+    + (settings.study.subjects.length ? `Schulfächer: ${settings.study.subjects.map((x) => x.name).join(', ')}. ` : ''))
     + 'Wenn der Nutzer dir etwas Persönliches erzählt, das du dir merken sollst, nutze remember. Für Erinnerungen an Termine nutze reminder (Wochentage auf Deutsch klein, z. B. dienstag). '
     + `Heute ist ${now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${hm(now)}.`
-    + (w ? ` Wetter in ${settings.weather.city}: ${Math.round(w.temperature_2m)} °C, ${weatherInfo(w.weather_code, w.is_day).t}.` : '')
-    + (md?.title ? ` Es läuft: ${md.title}${md.artist ? ' von ' + md.artist : ''}.` : '');
+    + (w ? ` Wetter${priv ? '' : ' in ' + settings.weather.city}: ${Math.round(w.temperature_2m)} °C, ${weatherInfo(w.weather_code, w.is_day).t}.` : '')
+    + (!priv && md?.title ? ` Es läuft: ${md.title}${md.artist ? ' von ' + md.artist : ''}.` : '');
 }
 
 /** Freien Satz mit der KI verstehen. null = keine KI eingerichtet oder nicht erreichbar. */

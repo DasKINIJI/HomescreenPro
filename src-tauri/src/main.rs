@@ -13,6 +13,7 @@ mod sherpa_ffi;
 mod speech;
 mod play;
 mod sysx;
+mod guard;
 
 use std::sync::Mutex;
 
@@ -82,9 +83,7 @@ async fn fetch_text(
     headers: Option<std::collections::HashMap<String, String>>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err("Nur http(s)-Adressen sind erlaubt".to_string());
-        }
+        guard::public_url(&url)?;
         let mut req = ureq::get(&url).header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Homescreen/1.2",
@@ -124,6 +123,12 @@ fn launch(target: String, args: Option<String>) -> Result<(), String> {
                 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
         })
         .unwrap_or(false);
+    if target.starts_with("\\\\") || target.starts_with("//") {
+        return Err("Programme aus Netzwerkordnern werden nicht gestartet".into());
+    }
+    if is_url {
+        guard::launch_scheme(target.split_once(':').map(|(s, _)| s).unwrap_or(""))?;
+    }
     let is_exe = target.to_lowercase().ends_with(".exe");
     if is_exe {
         let path = std::path::Path::new(&target);
@@ -165,6 +170,7 @@ fn split_args(s: &str) -> Vec<String> {
 /// Porofessor, Blitz usw. nutzen). Kein API-Schluessel noetig, kein Zugriff auf das Spiel selbst.
 #[tauri::command]
 async fn lcu_get(path: String, install_dir: Option<String>) -> Result<String, String> {
+    guard::client_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
         use base64::Engine;
         let mut dirs: Vec<String> = Vec::new();
@@ -214,6 +220,7 @@ async fn lcu_get(path: String, install_dir: Option<String>) -> Result<String, St
 /// Wie lcu_get, aber fuer den Riot-Client (z. B. um die eigene Riot-ID fuer Valorant zu lesen).
 #[tauri::command]
 async fn riot_client_get(path: String) -> Result<String, String> {
+    guard::client_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
         use base64::Engine;
         let base = std::env::var("LOCALAPPDATA").map_err(|_| "CLIENT_CLOSED".to_string())?;
@@ -431,6 +438,10 @@ async fn speech_tts(text: String, voice: String, speed: f32) -> Result<tauri::ip
 /// Zeigt eine Datei im Explorer an (markiert).
 #[tauri::command]
 fn reveal_file(path: String) -> Result<(), String> {
+    guard::local_path(&path)?;
+    if !std::path::Path::new(&path).is_file() {
+        return Err("Datei gibt es nicht".into());
+    }
     std::process::Command::new("explorer.exe")
         .arg(format!("/select,{path}"))
         .spawn()
@@ -447,9 +458,7 @@ async fn http_request(
     body: Option<String>,
 ) -> Result<(u16, String), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !url.starts_with("https://") {
-            return Err("Nur https-Adressen sind erlaubt".to_string());
-        }
+        guard::request_url(&url)?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(std::time::Duration::from_secs(15)))
@@ -738,6 +747,9 @@ fn backup_default_dir() -> String {
 }
 #[tauri::command]
 async fn backup_save(dir: String, content: String, auto: bool, keep: usize) -> Result<String, String> {
+    if !dir.trim().is_empty() {
+        guard::local_path(&dir)?;
+    }
     tauri::async_runtime::spawn_blocking(move || play::backup_save(&dir, &content, auto, keep)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
@@ -750,6 +762,7 @@ fn backup_read(path: String) -> Result<String, String> {
 }
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
+    guard::local_path(&path)?;
     if !std::path::Path::new(&path).is_dir() {
         return Err("Ordner gibt es nicht".into());
     }

@@ -1,11 +1,11 @@
 {
-  "version": "1.5.0",
-  "notes": "Komplette Layouts zum Umschalten: Kommandozentrale, Gaming-Hub und Tagesplaner (Klassisch bleibt Standard). Spiel-Kacheln zeigen das echte Logo.",
-  "pub_date": "2026-12-17T10:28:36Z",
+  "version": "1.5.1",
+  "notes": "Sicherheits-Update: Sicherungen ohne Schlüssel und standardmäßig in Dokumente statt OneDrive, Privat-Modus für das KI-Gehirn, zusätzliche Schutzprüfungen im Hintergrund.",
+  "pub_date": "2026-12-17T11:33:09Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUR3bzllQXhIdzMrSzloWWM5N1ZXUHM3MUg5RkIvTUpBWnBEWkxyNmxlcUpNMkdGMkNLTlhYMTNWZ0g5T29hWExGTEhOTWkzUHYzYW53RVBqMUFnWVFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAzMzAzCWZpbGU6SG9tZXNjcmVlbl8xLjUuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS41LjAKczVnTWppcGhia3JoWnB2MDFEeFB2Vnl5TnZMVkp4TVdSQVJ2Zm1DRzJtbEtaVXpFZmprc0d3TmFNSXJuSkpQZzFibjBqU3RmVS9sYXI0TTBUWlpuQWc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.5.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUVJT25WaVRTaGFhejFzQ3FpNHdYVVovR2FoVnJUMkxjS3pqR1YyTncwb2dGYjl2emlWMjdDemRJdjJvYjJjV1NaNmN5eGNkK0svSHU1RGMzSk5Qa3c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTA3MTc2CWZpbGU6SG9tZXNjcmVlbl8xLjUuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MS41LjEKaVd6Vk1mNHNPcmpQS0FmTkVPWEd2eVBzRWRWbVlENWJwY0d6ZnBnaXlDTU4wc2d0aDRkYzQ1dmpsQkFoNmJqRUQ4WlZHM2NmZkdhdWZ5QTYwaDJwRGc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.5.1_x64-setup.exe"
     }
   }
 }

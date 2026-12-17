@@ -161,3 +161,117 @@ mod tests {
         assert_eq!(super::nvidia_version("31.0.15.5222"), "552.22");
     }
 }
+
+// ---------------------------------------------------------------- Spiel-Logos
+// Holt das Symbol einer installierten .exe/.lnk ueber die Windows-Shell (nur Datei lesen,
+// kein Prozess wird geoeffnet) und gibt es als PNG-Daten-URL zurueck. Ergebnis wird
+// im Benutzerordner zwischengespeichert.
+use std::sync::OnceLock;
+
+static ICON_DIR: OnceLock<PathBuf> = OnceLock::new();
+pub fn init_icons(dir: PathBuf) { let _ = std::fs::create_dir_all(&dir); let _ = ICON_DIR.set(dir); }
+
+fn env_path(var: &str, rest: &str) -> Option<PathBuf> { std::env::var_os(var).map(|v| PathBuf::from(v).join(rest)) }
+
+/// Moegliche Dateien, deren Symbol das Spiel zeigt (Riot-Launcher -> echtes Spiel usw.)
+fn icon_candidates(target: &str, args: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let t = target.trim().trim_matches('"');
+    let lower = format!("{} {}", t, args).to_lowercase();
+    let p = PathBuf::from(t);
+    // Riot Client startet LoL/Valorant: das Symbol des Spiels selbst nehmen
+    if lower.contains("riotclientservices") {
+        if let Some(root) = p.parent().and_then(|x| x.parent()) {
+            if lower.contains("league_of_legends") {
+                out.push(root.join("League of Legends").join("LeagueClient.exe"));
+                out.push(root.join("League of Legends").join("Game").join("League of Legends.exe"));
+            }
+            if lower.contains("valorant") {
+                out.push(root.join("VALORANT").join("live").join("VALORANT.exe"));
+                out.push(root.join("VALORANT").join("live").join("ShooterGame").join("Binaries").join("Win64").join("VALORANT-Win64-Shipping.exe"));
+            }
+        }
+    }
+    if lower.starts_with("discord:") || lower.contains("discord.exe") {
+        if let Some(x) = env_path("LOCALAPPDATA", "Discord\\Update.exe") { out.push(x); }
+    }
+    if lower.starts_with("spotify:") || lower.contains("spotify.exe") {
+        if let Some(x) = env_path("APPDATA", "Spotify\\Spotify.exe") { out.push(x); }
+    }
+    if lower.starts_with("steam:") || lower.contains("steam.exe") {
+        out.push(PathBuf::from("C:\\Program Files (x86)\\Steam\\steam.exe"));
+    }
+    if lower.starts_with("com.epicgames.launcher:") {
+        out.push(PathBuf::from("C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe"));
+    }
+    if p.is_absolute() { out.push(p); }
+    out
+}
+
+pub fn game_icon(target: &str, args: &str) -> Option<String> {
+    use base64::Engine;
+    use sha2::Digest;
+    let key = hex(&sha2::Sha256::digest(format!("v1|{}|{}", target, args).as_bytes())[..10]);
+    let cache = ICON_DIR.get().map(|d| d.join(format!("{}.png", key)));
+    if let Some(c) = &cache {
+        if let Ok(b) = std::fs::read(c) {
+            return if b.is_empty() { None } else { Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b))) };
+        }
+    }
+    let mut png = None;
+    for c in icon_candidates(target, args) {
+        if c.exists() {
+            if let Some(b) = extract_png(&c) { png = Some(b); break; }
+        }
+    }
+    // Auch "nicht gefunden" merken (leere Datei), damit nicht staendig gesucht wird
+    if let Some(c) = &cache { let _ = std::fs::write(c, png.as_deref().unwrap_or(&[])); }
+    png.map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
+}
+
+pub fn clear_icon_cache() {
+    if let Some(d) = ICON_DIR.get() { let _ = std::fs::remove_dir_all(d); let _ = std::fs::create_dir_all(d); }
+}
+
+fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{:02x}", x)).collect() }
+
+#[cfg(windows)]
+fn extract_png(path: &std::path::Path) -> Option<Vec<u8>> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        let hbmp = f.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+        let mut bm = BITMAP::default();
+        GetObjectW(HGDIOBJ(hbmp.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _));
+        let (w, h) = (bm.bmWidth, bm.bmHeight);
+        if w <= 0 || h <= 0 || w > 1024 || h > 1024 { let _ = DeleteObject(HGDIOBJ(hbmp.0)); return None; }
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let dc = GetDC(None);
+        let rows = GetDIBits(dc, hbmp, 0, h as u32, Some(buf.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, dc);
+        let _ = DeleteObject(HGDIOBJ(hbmp.0));
+        if rows == 0 { return None; }
+        // BGRA -> RGBA; ganz ohne Alpha (altes Symbol) -> deckend
+        let has_alpha = buf.chunks(4).any(|p| p[3] != 0);
+        for p in buf.chunks_mut(4) { p.swap(0, 2); if !has_alpha { p[3] = 255; } }
+        if buf.chunks(4).all(|p| p[3] == 0) { return None; }
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut wr = enc.write_header().ok()?;
+            wr.write_image_data(&buf).ok()?;
+        }
+        Some(out)
+    }
+}
+#[cfg(not(windows))]
+fn extract_png(_path: &std::path::Path) -> Option<Vec<u8>> { None }

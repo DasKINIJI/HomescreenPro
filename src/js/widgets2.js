@@ -189,7 +189,9 @@ export const WIDGETS2 = {
         body.querySelectorAll('[data-del]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); const i = todos.findIndex((t) => t.id === b.dataset.del); todos.splice(i, 1); saveTodos(); draw(); }));
       };
       draw();
-      return () => {};
+      const ext = () => { if (!body.contains(document.activeElement)) draw(); };
+      window.addEventListener('todos-changed', ext);
+      return () => window.removeEventListener('todos-changed', ext);
     },
   },
 

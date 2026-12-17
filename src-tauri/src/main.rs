@@ -795,6 +795,12 @@ async fn user_folders() -> Vec<sysx::FolderSize> {
     tauri::async_runtime::spawn_blocking(|| sysx::user_folders(12)).await.unwrap_or_default()
 }
 #[tauri::command]
+async fn game_icon(target: String, args: Option<String>) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || sysx::game_icon(&target, &args.unwrap_or_default())).await.ok().flatten()
+}
+#[tauri::command]
+fn game_icon_reset() { sysx::clear_icon_cache(); }
+#[tauri::command]
 async fn gpu_drivers() -> Vec<sysx::GpuDriver> {
     tauri::async_runtime::spawn_blocking(sysx::gpu_drivers).await.unwrap_or_default()
 }
@@ -886,6 +892,7 @@ fn main() {
             if let (Ok(res), Ok(data)) = (app.path().resource_dir(), app.path().app_local_data_dir()) {
                 speech::init(res.join("speech"), data.join("models"));
                 play::init(data.join("sounds"));
+                sysx::init_icons(data.join("icons"));
             }
             let eh = app.handle().clone();
             speech::set_error_handler(move |e| {
@@ -934,6 +941,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            game_icon,
+            game_icon_reset,
             system_stats,
             process_running,
             media_info,

@@ -81,6 +81,8 @@ const DEFAULTS = {
   routines: [{ id: 'gaming', name: 'Gaming-Zeit', phrases: 'zockzeit, gaming zeit, lass uns zocken', steps: 'game modus an\nöffne discord\nlautstärke auf 40', time: '', days: [], last: '' }],
   perf: { pauseHidden: true, lowPower: false },
   theme: 'classic',
+  shell: 'classic',
+  hubGame: '',
   driver: { lastVersion: '', warned: '' },
   profiles: [],
   activeProfile: 'gaming',
@@ -154,6 +156,7 @@ if ((settings.schema || 1) < 2) {
   if (!Array.isArray(settings.routines)) settings.routines = structuredClone(DEFAULTS.routines);
   if (!THEMES_KEYS.includes(settings.theme)) settings.theme = 'classic';
 }
+if (!['classic', 'command', 'hub', 'planner'].includes(settings.shell)) settings.shell = 'classic';
 settings.schema = SCHEMA;
 
 // ---------- Seiten / Profile (Gaming, Arbeit, Chill) ----------
@@ -261,7 +264,7 @@ export const usage = load(UKEY, {});
 export function saveUsage() { localStorage.setItem(UKEY, JSON.stringify(usage)); }
 
 // ---------- Design teilen (ohne persoenliche Daten) ----------
-const DESIGN_KEYS = ['accent', 'background', 'glass', 'scale', 'effect', 'effectAmount', 'snowCaps', 'rightbar', 'showSeconds'];
+const DESIGN_KEYS = ['accent', 'background', 'glass', 'scale', 'effect', 'effectAmount', 'snowCaps', 'rightbar', 'showSeconds', 'theme', 'shell'];
 export function exportDesign() {
   const d = { v: 1, profiles: settings.profiles.map((p) => ({ name: p.name, icon: p.icon, from: p.from, layout: p.layout.map((w) => [w.id, w.size, w.on ? 1 : 0]) })) };
   for (const k of DESIGN_KEYS) d[k] = settings[k];

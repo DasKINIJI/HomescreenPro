@@ -14,6 +14,8 @@ import * as FX from './features.js';
 import { newCode, validCode, friendsChanged } from './friends.js';
 import { emit, state } from './data.js';
 import * as D14 from './data14.js';
+import { SHELLS } from './layouts.js';
+import { resetLogos } from './gameicons.js';
 import { feed as friendFeed, loadFeed } from './friends.js';
 
 export const ACCENTS = [
@@ -346,7 +348,10 @@ function tabHtml(tab) {
       break;
     case 'design':
       html = head('Farben & Design', 'Design, Akzentfarbe, Hintergrund und Größe.')
-        + `<div class="section-label">Design</div>
+        + `<div class="section-label">Aufbau (Layout)</div>
+          <div class="choice-grid theme-grid">${Object.entries(SHELLS).map(([k, t]) => `
+            <button class="choice ${settings.shell === k ? 'on' : ''}" data-shell-pick="${k}">${shellPrev(k)}<b>${t.name}${k === 'classic' ? ' <small class="muted">(Standard)</small>' : ''}</b><small>${t.desc}</small></button>`).join('')}</div>
+          <div class="section-label">Stil</div>
           <div class="choice-grid theme-grid">${Object.entries(THEMES).map(([k, t]) => `
             <button class="choice ${settings.theme === k ? 'on' : ''}" data-theme-pick="${k}"><div class="th-prev th-${k}"><i></i><i></i><i></i></div><b>${t.name}${k === 'classic' ? ' <small class="muted">(Standard)</small>' : ''}</b><small>${t.desc}</small></button>`).join('')}</div>
           <div class="section-label">Akzentfarbe</div>
@@ -395,7 +400,9 @@ function tabHtml(tab) {
             <button class="btn small" id="addPreset">${icon('plus')} Vorlage hinzufügen</button>
             <button class="btn small" id="addEmpty">${icon('plus')} Leeres Spiel</button>
           </div>
-          <div class="section-label">Steam-Bibliothek</div>`
+          <div class="section-label">Logos</div>`
+        + row('Spiel-Logos', 'Die Kacheln zeigen automatisch das Logo aus dem installierten Spiel (z. B. League, Valorant, Discord). Steam-Spiele zeigen ihr Titelbild. Hast du ein Spiel neu installiert oder verschoben, hier neu laden.', `<button class="btn" id="logoReset">${icon('refresh')} Logos neu laden</button>`)
+        + `<div class="section-label">Steam-Bibliothek</div>`
         + row('Steam-Spiele automatisch hinzufügen', 'Alle installierten Steam-Spiele erscheinen als Kacheln (mit Bild) und ihre Spielzeit wird gezählt.', `<label class="switch"><input type="checkbox" id="steamAuto" ${settings.steam.auto ? 'checked' : ''}><span></span></label>`)
         + row('Jetzt einlesen', '', `<button class="btn" id="steamNow">${icon('refresh')} Steam-Bibliothek einlesen</button>`)
         + row('Steam-Ordner (optional)', 'Nur nötig, wenn Steam nicht gefunden wird.', `<input class="input" id="steamDir" value="${esc(settings.steam.dir)}" placeholder="z. B. D:\\Steam">`)
@@ -533,6 +540,17 @@ function tabHtml(tab) {
       break;
   }
   return html;
+}
+
+/** Kleine Skizze eines Layouts fuer die Auswahl */
+export function shellPrev(k) {
+  const P = {
+    classic: '<i class="sp-side"></i><i class="sp-main"><i></i><i></i><i></i><i></i></i><i class="sp-right"></i>',
+    command: '<i class="sp-top"></i><i class="sp-clock"></i><i class="sp-cards"><i></i><i></i><i></i></i><i class="sp-dock"></i>',
+    hub: '<i class="sp-rail"></i><i class="sp-banner"></i><i class="sp-tiles"><i></i><i></i><i></i><i></i></i>',
+    planner: '<i class="sp-rail"></i><i class="sp-day"></i><i class="sp-mid"><i></i><i></i><i></i><i></i></i><i class="sp-right"></i>',
+  };
+  return `<div class="sh-prev sh-${k}">${P[k] || ''}</div>`;
 }
 
 // ---------------------------------------------------------------- Status-Seite
@@ -927,6 +945,7 @@ function bind(tab) {
     $('#accentPick').oninput = (e) => { settings.accent = e.target.value; changed('accent'); };
     $('#accentPick').onchange = () => show('design');
     $$('[data-bg]').forEach((el) => (el.onclick = () => { settings.background = el.dataset.bg; changed('background'); show('design'); }));
+    $$('[data-shell-pick]').forEach((el) => (el.onclick = () => { settings.shell = el.dataset.shellPick; changed('shell'); show('design'); toast(`Layout: ${SHELLS[settings.shell].name}`); }));
     $$('[data-theme-pick]').forEach((el) => (el.onclick = () => { settings.theme = el.dataset.themePick; changed('theme'); show('design'); toast(`Design: ${THEMES[settings.theme].name}`); }));
   }
 
@@ -953,6 +972,7 @@ function bind(tab) {
   }
 
   if (tab === 'games') {
+    $('#logoReset').onclick = async () => { await resetLogos(); toast('Logos werden neu geladen'); };
     $$('[data-g]').forEach((el) => (el.oninput = () => {
       settings.games[+el.dataset.g][el.dataset.f] = el.value;
       saveSettings('games'); window.dispatchEvent(new Event('games-changed'));

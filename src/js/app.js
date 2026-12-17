@@ -11,6 +11,7 @@ import { WIDGETS4 } from './widgets4.js';
 import { WIDGETS5 } from './widgets5.js';
 import { initData14, watchCards, logError } from './data14.js';
 import { runSetup } from './setup.js';
+import { applyShell } from './layouts.js';
 import { initFeatures, setMini } from './features.js';
 import { initFriends } from './friends.js';
 import { applyBackground } from './background.js';
@@ -78,8 +79,8 @@ let page = 'home';
 const pageCleanups = {};
 
 function renderNav() {
-  $('#nav').innerHTML = Object.entries(PAGES).map(([k, p]) => `<button data-page="${k}" class="${k === page ? 'active' : ''}">${icon(p.icon)} ${p.name}</button>`).join('')
-    + `<button data-settings>${icon('settings')} Einstellungen</button>`;
+  $('#nav').innerHTML = Object.entries(PAGES).map(([k, p]) => `<button data-page="${k}" class="${k === page ? 'active' : ''}" title="${p.name}">${icon(p.icon)} <span>${p.name}</span></button>`).join('')
+    + `<button data-settings title="Einstellungen">${icon('settings')} <span>Einstellungen</span></button>`;
   $('#nav').querySelectorAll('[data-page]').forEach((b) => (b.onclick = () => showPage(b.dataset.page)));
   $('#nav').querySelector('[data-settings]').onclick = () => openSettingsModal('general');
 }
@@ -550,6 +551,7 @@ function addDroppedFiles(paths) {
 // ---------------------------------------------------------------- Start
 function init() {
   applyTheme();
+  applyShell();
   applyBackground();
   renderUser();
   renderNav();
@@ -608,8 +610,8 @@ function init() {
   });
   $('#userName').onclick = editName;
   $('#avatar').onclick = editName;
-  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(() => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyEffect(); } }), 600);
-  window.__runSetup = () => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyEffect(); } });
+  if (!settings.name && !localStorage.getItem('homescreen.welcomed')) setTimeout(() => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); applyEffect(); } }), 600);
+  window.__runSetup = () => runSetup({ onDone: () => { renderUser(); renderHero(); applyTheme(); applyShell(); applyEffect(); } });
   if (isApp) getApps().then((a) => (window.__apps = a));
   window.addEventListener('show-page', (e) => showPage(e.detail));
   on('focus', renderRight);
@@ -730,6 +732,7 @@ function onChange(key) {
   if (['accent', 'background', 'glass', 'scale', 'rightbar', 'theme', 'perf'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
   if (['effect', 'effectAmount', 'snowCaps'].includes(key)) { applyEffect(); renderHero(); }
   if (key === 'layout') renderGrid();
+  if (key === 'shell') { applyShell(); renderNav(); setTimeout(applyEffect, 50); }
   if (key === 'profiles') { if (!settings.profiles.find((p) => p.id === settings.activeProfile)) { settings.activeProfile = settings.profiles[0].id; settings.layout = settings.profiles[0].layout; saveSettings('layout'); } renderProfiles(); renderGrid(); lastAuto = null; checkAutoProfile(true); }
   if (key === 'name' || key === 'brand') { renderUser(); renderHero(); }
   if (key === 'showSeconds') renderHero();

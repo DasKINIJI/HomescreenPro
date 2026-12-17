@@ -1,5 +1,6 @@
 // Alle Widgets. Jedes Widget hat eine "mount"-Funktion, die seinen Inhalt in eine Karte zeichnet.
 import { icon } from './icons.js';
+import { tileArt } from './gameicons.js';
 import { invoke, isApp } from './api.js';
 import { settings, saveSettings, notes, saveNotes, events, saveEvents, uid } from './store.js';
 import { state, on, mediaControl, eventsOn, dayKey, pad } from './data.js';
@@ -317,8 +318,7 @@ export const WIDGET_IMPL = {
         const list = settings.games.length > LIMIT ? settings.games.slice(0, LIMIT - 1) : settings.games;
         body.innerHTML = `<div class="games">${list.map((g) => `
           <button class="game" data-g="${g.id}" style="--gc:${esc(g.color || '#444')}" title="${esc(g.name)} starten">
-            ${g.image ? `<img class="bg" src="${esc(g.image)}" alt="" data-err="remove">` : ''}
-            ${g.image && !g.icon ? '' : `<span class="gi">${esc(g.icon || g.name.slice(0, 1))}</span>`}
+            ${tileArt(g, opts?.full)}
             ${state.running[g.id] ? '<span class="run">läuft</span>' : ''}
             <span class="gn">${esc(g.name)}</span>
           </button>`).join('')}
@@ -341,9 +341,9 @@ export const WIDGET_IMPL = {
         if (more) more.onclick = () => window.dispatchEvent(new CustomEvent('show-page', { detail: 'games' }));
       };
       draw();
-      const off = on('games', draw);
+      const off = on('games', draw), offIc = on('gameicons', draw);
       window.addEventListener('games-changed', draw);
-      return () => { off(); window.removeEventListener('games-changed', draw); };
+      return () => { off(); offIc(); window.removeEventListener('games-changed', draw); };
     },
   },
 

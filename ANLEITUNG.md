@@ -141,7 +141,7 @@ Kostenlos gibt es bei Groq etwa 300 Befehle am Tag. Ist das Limit erreicht oder 
 ## 4e. Neu in Version 1.4
 
 - **Ersteinrichtung:** Beim ersten Start führt ein kurzer Assistent durch Name, Stadt, Design, Steam-Spiele, Discord und Jarvis. Nochmal starten: Einstellungen → Allgemein → Ersteinrichtung.
-- **3 neue Designs:** Einstellungen → Farben & Design → Design. „Klassisch“ ist das bisherige Design und bleibt Standard. Neu: **Milchglas** (durchsichtige Karten), **Neon** (Leuchtränder) und **Klar** (flach und ruhig).
+- **3 neue Stile:** Einstellungen → Farben & Design → Stil. „Klassisch“ ist das bisherige Design und bleibt Standard. Neu: **Milchglas** (durchsichtige Karten), **Neon** (Leuchtränder) und **Klar** (flach und ruhig).
 - **Einstellungen aufgeräumt:** Kategorien sind in Gruppen sortiert. Oben links gibt es ein Suchfeld, z. B. „Stromspar“ oder „Discord“.
 - **Status & Fehler** (Einstellungen → System): zeigt für Internet, Wetter, Kalender, Discord, League, Valorant, Jarvis usw., ob es klappt und warum nicht. Mit „Nochmal versuchen“ und dem Fehlerprotokoll.
 - **Neue Widgets** (unter „Layout“ oder Einstellungen → Widgets einschalten):
@@ -156,6 +156,18 @@ Kostenlos gibt es bei Groq etwa 300 Befehle am Tag. Ist das Limit erreicht oder 
   - „Starte Routine Gaming-Zeit“ (oder einfach einer der Sätze der Routine)
   - Das Morgen-Briefing nennt jetzt auch Geburtstage, Schulaufgaben, volle Laufwerke und alte Grafiktreiber.
 - **Weniger Last** (Einstellungen → Leistung & Energie): Ist der Homescreen ausgeblendet, pausieren die Abfragen. Widgets außerhalb des Bildschirms halten ihre Animationen an. Der **Stromspar-Modus** halbiert alle Abfragen und Effekte (gut für Laptops).
+
+## 4f. Neu in Version 1.5: Komplette Layouts und Spiel-Logos
+
+Unter **Einstellungen → Farben & Design → Aufbau (Layout)** kannst du den ganzen Homescreen umbauen. „Klassisch“ ist das bisherige Layout und bleibt Standard.
+
+- **Kommandozentrale:** Menü und Suche oben, große Uhr in der Mitte, deine Spiele als Dock am unteren Rand (Klick startet das Spiel).
+- **Gaming-Hub:** schmale Symbolleiste links, großes Banner für ein Spiel mit „Spielen“-Knopf, Rang und Spielzeit. Darunter alle Spiele als große Kacheln: Klick wählt ein Spiel fürs Banner, Doppelklick startet es.
+- **Tagesplaner:** drei Spalten. Links Uhr, Wetter, was heute ansteht (Termine, Geburtstage, Erinnerungen, Schule) und deine To-dos zum Abhaken. In der Mitte deine Widgets, rechts Musik und Discord.
+
+Die Stile (Klassisch, Milchglas, Neon, Klar) und die Akzentfarbe lassen sich mit jedem Layout kombinieren. Auch die Ersteinrichtung fragt jetzt nach dem Layout.
+
+**Spiel-Logos:** Die Spiele-Kacheln zeigen automatisch das echte Logo aus dem installierten Spiel, z. B. League of Legends, Valorant, Discord oder Spotify. Steam-Spiele zeigen ihr Titelbild. Wurde ein Spiel neu installiert oder verschoben: Einstellungen → Spiele → „Logos neu laden“.
 
 ## 5. Sicherung
 

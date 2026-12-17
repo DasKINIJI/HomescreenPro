@@ -104,6 +104,9 @@ function mock(cmd, args, options) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     });
+    case 'game_icon': { const c = /league/.test(args.args) ? ['#c8aa6e', 'L'] : /valorant/.test(args.args) ? ['#ff4655', 'V'] : /discord/.test(args.target) ? ['#5865f2', 'D'] : /spotify/.test(args.target) ? ['#1db954', 'S'] : null;
+      return c ? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><rect x='4' y='4' width='56' height='56' rx='14' fill='${c[0]}'/><text x='32' y='44' font-size='32' font-family='Arial' font-weight='bold' fill='white' text-anchor='middle'>${c[1]}</text></svg>`)}` : null; }
+    case 'game_icon_reset': return null;
     case 'drives': return [
       { mount: 'C:\\', name: 'Windows', total: 1000e9, free: 62e9, removable: false, kind: 'SSD' },
       { mount: 'D:\\', name: 'Spiele', total: 2000e9, free: 840e9, removable: false, kind: 'SSD' },

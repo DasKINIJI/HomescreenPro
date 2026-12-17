@@ -5,7 +5,8 @@ import { isApp } from './api.js';
 import { settings, saveSettings, THEMES } from './store.js';
 import { searchCity, loadWeather, refreshDiscord, emit } from './data.js';
 import { syncSteam } from './data2.js';
-import { ACCENTS } from './settings.js';
+import { ACCENTS, shellPrev } from './settings.js';
+import { SHELLS } from './layouts.js';
 import { toast } from './ui.js';
 import { restartWake } from './jarvis.js';
 import { esc } from './widgets.js';
@@ -32,7 +33,8 @@ export function runSetup({ onDone = () => {} } = {}) {
         <input class="input" maxlength="60" placeholder="Deine Stadt, z. B. Stuttgart" value="${esc(data.city)}" data-city>`;
       case 1: return `
         <h2>Wie soll es aussehen?</h2>
-        <p>Wähle ein Design und deine Lieblingsfarbe. Du siehst die Änderung sofort im Hintergrund.</p>
+        <p>Wähle Aufbau, Stil und Lieblingsfarbe. Du siehst die Änderung sofort im Hintergrund.</p>
+        <div class="su-shells">${Object.entries(SHELLS).map(([k, t]) => `<button type="button" class="choice ${settings.shell === k ? 'on' : ''}" data-sh="${k}">${shellPrev(k)}<b>${t.name}</b></button>`).join('')}</div>
         <div class="su-themes">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="choice ${settings.theme === k ? 'on' : ''}" data-th="${k}"><div class="th-prev th-${k}"><i></i><i></i><i></i></div><b>${t.name}</b></button>`).join('')}</div>
         <div class="swatches su-sw">${ACCENTS.map(([n, c]) => `<button type="button" class="swatch ${settings.accent.toLowerCase() === c ? 'on' : ''}" title="${n}" data-ac="${c}" style="background:${c}"></button>`).join('')}</div>`;
       case 2: return `
@@ -112,6 +114,7 @@ export function runSetup({ onDone = () => {} } = {}) {
     };
     el.querySelector('[data-back]')?.addEventListener('click', async () => { await leaveStep(); step--; render(); });
     el.querySelector('[data-skip]')?.addEventListener('click', finish);
+    el.querySelectorAll('[data-sh]').forEach((b) => (b.onclick = () => { settings.shell = b.dataset.sh; apply('shell'); render(); }));
     el.querySelectorAll('[data-th]').forEach((b) => (b.onclick = () => { settings.theme = b.dataset.th; apply('theme'); render(); }));
     el.querySelectorAll('[data-ac]').forEach((b) => (b.onclick = () => { settings.accent = b.dataset.ac; apply('accent'); render(); }));
     const st = el.querySelector('[data-steam]');

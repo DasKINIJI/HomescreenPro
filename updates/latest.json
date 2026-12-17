@@ -1,11 +1,11 @@
 {
-  "version": "1.4.0",
-  "notes": "Match-Verlauf, Speicher & Treiber, Geburtstage, Lernplaner, Jarvis-Routinen, Ersteinrichtung, Status-Seite, 3 neue Designs, aufgeräumte Einstellungen mit Suche, weniger Last.",
-  "pub_date": "2026-12-17T10:14:11Z",
+  "version": "1.5.0",
+  "notes": "Komplette Layouts zum Umschalten: Kommandozentrale, Gaming-Hub und Tagesplaner (Klassisch bleibt Standard). Spiel-Kacheln zeigen das echte Logo.",
+  "pub_date": "2026-12-17T10:28:36Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUZLRVBsOXg5am5qTG9QYkpyZE81QnloVDhiTGRUb09wWHUrdTlRZFFPUjllOHJSbXFlUUFCWGpCdCs0bDlNcndwbG1Hb3JQM0wyZjNoYm1MUCt2cmdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAyNDQ2CWZpbGU6SG9tZXNjcmVlbl8xLjQuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS40LjAKM3NkUGhhanVSZk1keW9pS2JlNzczWnBhanA5OUxZRTRIZFdDSzY5WFhOUHA0KytkdVNMM0NSQTZFM0h3N1dOWnZueE9ybXRscDhITmczNm5HUnR1RGc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.4.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUR3bzllQXhIdzMrSzloWWM5N1ZXUHM3MUg5RkIvTUpBWnBEWkxyNmxlcUpNMkdGMkNLTlhYMTNWZ0g5T29hWExGTEhOTWkzUHYzYW53RVBqMUFnWVFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTAzMzAzCWZpbGU6SG9tZXNjcmVlbl8xLjUuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS41LjAKczVnTWppcGhia3JoWnB2MDFEeFB2Vnl5TnZMVkp4TVdSQVJ2Zm1DRzJtbEtaVXpFZmprc0d3TmFNSXJuSkpQZzFibjBqU3RmVS9sYXI0TTBUWlpuQWc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.5.0_x64-setup.exe"
     }
   }
 }

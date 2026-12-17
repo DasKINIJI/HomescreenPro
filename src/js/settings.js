@@ -526,7 +526,7 @@ function tabHtml(tab) {
               ${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d, j) => { const wd = (j + 1) % 7; return `<button class="chip ${(r.days || []).includes(wd) ? 'on' : ''}" data-rday="${wd}">${d}</button>`; }).join('')}<small>${r.time ? 'kein Tag gewählt = jeden Tag' : 'leer = nur auf Zuruf'}</small></div>
           </div>`).join('')
         + `<button class="btn" id="rtAdd">${icon('plus')} Neue Routine</button>
-          <div class="help"><b>Ideen für Schritte:</b> <code>game modus an</code>, <code>öffne Spotify</code>, <code>spiele lofi</code>, <code>lautstärke auf 30</code>, <code>fokus 25 minuten</code>, <code>profil arbeit</code>, <code>timer 10 minuten</code>, <code>mini leiste an</code>, <code>wie wird das wetter</code>, <code>was steht heute an</code>. Befehle, die etwas Wichtiges tun (z. B. PC herunterfahren), fragt Jarvis trotzdem vorher nach.</div>`;
+          <div class="help"><b>Ideen für Schritte:</b> <code>game modus an</code>, <code>öffne Spotify</code>, <code>spiele lofi</code>, <code>lautstärke auf 30</code>, <code>fokus 25 minuten</code>, <code>profil arbeit</code>, <code>timer 10 minuten</code>, <code>mini leiste an</code>, <code>wie wird das wetter</code>, <code>was steht heute an</code>, <code>öffne https://www.twitch.tv</code> (Links öffnen sich im Browser). Befehle, die etwas Wichtiges tun (z. B. PC herunterfahren), fragt Jarvis trotzdem vorher nach.</div>`;
       break;
     case 'study': {
       const st = settings.study;

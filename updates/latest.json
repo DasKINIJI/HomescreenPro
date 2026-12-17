@@ -1,11 +1,11 @@
 {
-  "version": "1.7.1",
-  "notes": "Weniger Arbeitsspeicher: Sprach-KI wird nach Leerlauf entladen, Screenshots als kleine Vorschaubilder, unsichtbare Widgets laufen nicht mehr, versteckt gibt das Programm Speicher frei.",
-  "pub_date": "2026-12-17T17:05:56Z",
+  "version": "1.7.2",
+  "notes": "Jarvis und Routinen öffnen jetzt Webseiten-Links (z. B. „öffne https://www.twitch.tv/…“ oder „gib … in der Suchleiste ein“).",
+  "pub_date": "2026-12-17T18:00:00Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUJqUUVrRDlpMEtUaWNaRmpXSlJJa1dBeWZzL0x4U1ROekc0L1k4TGgzQnZuVzl0QXowQ1Y1TUhzMFFRT1Y3NTcrTEFzNzRxSVFEdU95VGZqVjNxV1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTI3MTQ2CWZpbGU6SG9tZXNjcmVlbl8xLjcuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MS43LjEKaHVPaUMvS1BRWnY5cWw1NjEwU0MxTWpaVm40OVU1RG1kTmZyRUlaNEk1S0tLZ2ZURi9OSzd3RVB5WUgzeVVScWttYS9NejhsY3BWblhWVnhoa1hvRHc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.7.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUhMTUJIZW1wWVNqa1p2WjQxN1JzdS9iaTQwYXdaY25NOG0zOGVnWFl1TFlMNGVpaEJ0L043Uzh1NmRpNTl4dVJFZ3hLL1hZczNKdXBUcjRycDJlcWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTI5OTYwCWZpbGU6SG9tZXNjcmVlbl8xLjcuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MS43LjIKVEZpck9lSXRxbm9DSGJxbkViR2Z3TmhqSDU3T0p0ajEwanZRbCtCaXZGWmNBYjMwM2hpNFFuYjVOWndIZzF6dHE4SHNXVXVubURiNk8rdmlXVUpDREE9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.7.2_x64-setup.exe"
     }
   }
 }

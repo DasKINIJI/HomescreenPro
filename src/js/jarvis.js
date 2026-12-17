@@ -421,6 +421,22 @@ async function local(raw) {
   const ok = () => sir(pick(['Sehr wohl, {t}.', 'Erledigt, {t}.', 'Wird gemacht.', 'Selbstverständlich.']));
   let m;
 
+  // Webadresse oeffnen: "öffne https://…", "geh auf twitch.tv/…", "gib www.… in der Suchleiste ein" oder nur der Link.
+  // Muss vor allem anderen kommen: in t sind Punkte und Doppelpunkte schon entfernt ("twitch tv").
+  {
+    const um = raw.match(/(?:https?:\/\/|www\.)[^\s"'<>„“]+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/[^\s"'<>„“]*/i);
+    const rest = um ? raw.replace(um[0], ' ').toLowerCase().replace(/[,.!?;:„“"]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    if (um && /^((bitte|jarvis|hey)\s+)*((öffne|öffnen|oeffne|starte|zeig\w*|geh\w*|navigier\w*|ruf\w*|gib|gebe|tipp\w*|schreib\w*|such\w*|lade)(\s+mir)?(\s+(die\s+seite|die\s+webseite|den\s+link))?)?(\s*(zu|auf|nach))?(\s*(in|im)\s+((der|die|den|dem)\s+)?(such\s?leiste|suchfeld|adress\s?leiste|browser|internet))?(\s*(ein|auf|an|aufrufen|öffnen))?$/.test(rest)) {
+      let url = um[0].replace(/[),.;:!?]+$/, '');
+      if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+      let u = null;
+      try { u = new URL(url); } catch { /* ungueltig */ }
+      if (!u || !/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return 'Das kann ich leider nicht. Die Adresse sieht nicht wie eine Webseite aus.';
+      await invoke('launch', { target: u.href, args: '' });
+      return `Ich öffne ${u.hostname.replace(/^www\./, '')}.`;
+    }
+  }
+
   if (/^(danke|nichts|vergiss es|abbrechen|stopp?|schon gut|passt)\b/.test(t)) return sir(pick(['Gern geschehen, {t}.', 'Jederzeit.', 'Ich bin da, wenn Sie mich brauchen.']));
   if (/kerze(n)? (aus ?pusten|auspusten|ausblasen)|puste? die kerze/.test(t)) {
     window.dispatchEvent(new Event('pro-candles'));

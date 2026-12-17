@@ -198,6 +198,11 @@ Die Stile (Klassisch, Milchglas, Neon, Klar) und die Akzentfarbe lassen sich mit
 - Im Layout „Lounge“ und in HomescreenPro laufen die unsichtbaren Widgets nicht mehr im Hintergrund.
 - Ist das Fenster versteckt (Strg + Alt + H oder Schließen), gibt das Programm Speicher an Windows zurück.
 
+## 4j. Version 1.7.2: Jarvis öffnet Links
+
+- Jarvis und Routinen können jetzt Webseiten über ihren Link öffnen, zum Beispiel `öffne https://www.twitch.tv/…`, `geh auf twitch.tv/…` oder `gib https://… in der Suchleiste ein`. Die Seite öffnet sich im Standard-Browser.
+- Erlaubt sind nur normale Webseiten (http und https).
+
 ## 5. Sicherung
 
 Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei Schlüssel sind darin nur enthalten, wenn „Schlüssel mitsichern“ an ist.

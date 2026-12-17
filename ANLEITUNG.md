@@ -169,6 +169,16 @@ Die Stile (Klassisch, Milchglas, Neon, Klar) und die Akzentfarbe lassen sich mit
 
 **Spiel-Logos:** Die Spiele-Kacheln zeigen automatisch das echte Logo aus dem installierten Spiel, z. B. League of Legends, Valorant, Discord oder Spotify. Steam-Spiele zeigen ihr Titelbild. Wurde ein Spiel neu installiert oder verschoben: Einstellungen → Spiele → „Logos neu laden“.
 
+## 4g. Neu in Version 1.6: Layout „Lounge“
+
+- **Einstellungen → Farben & Design → Aufbau → „Lounge“** (oder in der Ersteinrichtung). „Klassisch“ bleibt der Standard.
+- Oben: Menü als Reiter, Suche, Jarvis, Profil-Umschalter (Gaming/Arbeit/Chill) und das Zahnrad für die Einstellungen.
+- Große Uhr mit Datum, Kalenderwoche und Countdown, rechts dein nächster Termin („Als Nächstes“).
+- Reiter **Spiele / Screenshots / Streams** (mit Anzahl „live“) und deine Spielzeit dieser Woche.
+- Spiele als große Karten: **Pfeiltasten ← →** oder **Zahl 1–9** wählen, **Enter** startet. Klick wählt, zweiter Klick oder „Spielen“ startet.
+- Vier Karten: **Läuft gerade** (Musik mit Lautstärke), **Heute** (Wetter, 5 Tage, Termine, To-dos, Notiz), **Ranked** (Valorant und LoL, Patchnotizen), **Discord-Server** (wer online ist, wer live streamt).
+- Unten eine Statusleiste mit CPU, RAM, GPU, Netz, Ping und Laufzeit sowie Schnellknöpfen (Ton, Fokus, Layout, Mini-Leiste, PC sperren, Ausblenden).
+
 ## 5. Sicherung
 
 Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei Schlüssel sind darin nur enthalten, wenn „Schlüssel mitsichern“ an ist.

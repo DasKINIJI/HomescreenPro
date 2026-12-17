@@ -553,6 +553,7 @@ export function shellPrev(k) {
     command: '<i class="sp-top"></i><i class="sp-clock"></i><i class="sp-cards"><i></i><i></i><i></i></i><i class="sp-dock"></i>',
     hub: '<i class="sp-rail"></i><i class="sp-banner"></i><i class="sp-tiles"><i></i><i></i><i></i><i></i></i>',
     planner: '<i class="sp-rail"></i><i class="sp-day"></i><i class="sp-mid"><i></i><i></i><i></i><i></i></i><i class="sp-right"></i>',
+    lounge: '<i class="sp-top"></i><i class="sp-lclock"></i><i class="sp-lrow"><i></i><i></i><i></i><i></i><i></i></i><i class="sp-cards"><i></i><i></i><i></i><i></i></i><i class="sp-status"></i>',
   };
   return `<div class="sh-prev sh-${k}">${P[k] || ''}</div>`;
 }

@@ -11,12 +11,14 @@ import { tileArt } from './gameicons.js';
 import { toast, openSettings } from './ui.js';
 import * as D14 from './data14.js';
 import { remindersOn } from './features.js';
+import { startLounge, stopLounge } from './lounge.js';
 
 export const SHELLS = {
   classic: { name: 'Klassisch', desc: 'Das bisherige Layout: Menü links, Widgets in der Mitte, „Heute“ rechts.' },
   command: { name: 'Kommandozentrale', desc: 'Menü oben, große Uhr in der Mitte, deine Spiele als Dock unten.' },
   hub: { name: 'Gaming-Hub', desc: 'Schmale Symbolleiste, großes Banner fürs Spiel, Spiele als große Kacheln.' },
   planner: { name: 'Tagesplaner', desc: 'Drei Spalten: links Uhr, Wetter und dein Tag, Mitte Widgets, rechts Musik und Discord.' },
+  lounge: { name: 'Lounge', desc: 'Menü oben, große Uhr, Spiele als große Karten (Pfeiltasten + Enter), vier Info-Karten und Statusleiste unten.' },
 };
 export const currentShell = () => (SHELLS[settings.shell] ? settings.shell : 'classic');
 
@@ -42,9 +44,11 @@ export function applyShell() {
   offs.forEach((f) => f()); offs = [];
   timers.forEach(clearInterval); timers = [];
   ['#dock', '#hubBanner', '#planCol'].forEach((id) => $(id)?.remove());
+  stopLounge();
   if (s === 'classic') delete document.body.dataset.layout; else document.body.dataset.layout = s;
   document.body.classList.toggle('rail', s === 'hub' || s === 'planner');
 
+  if (s === 'lounge') startLounge(launchGame);
   if (s === 'command') {
     const el = document.createElement('div');
     el.id = 'dock';

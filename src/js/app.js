@@ -11,6 +11,7 @@ import { WIDGETS4 } from './widgets4.js';
 import { WIDGETS5 } from './widgets5.js';
 import { initData14, watchCards, logError } from './data14.js';
 import { runSetup } from './setup.js';
+import { refreshLoungeTop } from './lounge.js';
 import { applyShell } from './layouts.js';
 import { initFeatures, setMini } from './features.js';
 import { initFriends } from './friends.js';
@@ -138,6 +139,7 @@ function renderProfiles() {
     + `<button class="pb-set" data-pset title="Profile bearbeiten">${icon('edit')}</button>`;
   bar.querySelectorAll('[data-prof]').forEach((b) => (b.onclick = () => switchProfile(b.dataset.prof)));
   bar.querySelector('[data-pset]').onclick = () => openSettingsModal('profiles');
+  refreshLoungeTop();
 }
 export function switchProfile(id, quiet) {
   const p = settings.profiles.find((x) => x.id === id);

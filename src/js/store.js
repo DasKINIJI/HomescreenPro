@@ -156,7 +156,7 @@ if ((settings.schema || 1) < 2) {
   if (!Array.isArray(settings.routines)) settings.routines = structuredClone(DEFAULTS.routines);
   if (!THEMES_KEYS.includes(settings.theme)) settings.theme = 'classic';
 }
-if (!['classic', 'command', 'hub', 'planner'].includes(settings.shell)) settings.shell = 'classic';
+if (!['classic', 'command', 'hub', 'planner', 'lounge'].includes(settings.shell)) settings.shell = 'classic';
 settings.schema = SCHEMA;
 
 // ---------- Seiten / Profile (Gaming, Arbeit, Chill) ----------

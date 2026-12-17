@@ -33,10 +33,11 @@ export function runSetup({ onDone = () => {} } = {}) {
         <input class="input" maxlength="60" placeholder="Deine Stadt, z. B. Stuttgart" value="${esc(data.city)}" data-city>`;
       case 1: return `
         <h2>Wie soll es aussehen?</h2>
-        <p>Wähle Aufbau, Stil und Lieblingsfarbe. Du siehst die Änderung sofort im Hintergrund.</p>
-        <div class="su-shells">${Object.entries(SHELLS).map(([k, t]) => `<button type="button" class="choice ${settings.shell === k ? 'on' : ''}" data-sh="${k}">${shellPrev(k)}<b>${t.name}</b></button>`).join('')}</div>
+        <p>Wähle das Hauptdesign. Bei „Homescreen“ kannst du danach Aufbau, Stil und Farbe wählen. Du siehst die Änderung sofort im Hintergrund.</p>
+        <div class="su-design"><button type="button" class="choice ${settings.design !== 'pro' ? 'on' : ''}" data-dsg="home"><b>Homescreen</b><small>Das bekannte Design</small></button><button type="button" class="choice ${settings.design === 'pro' ? 'on' : ''}" data-dsg="pro"><b>HomescreenPro</b><small>Grau, große Spielkarten, Jahreszeiten-Kopf</small></button></div>
+        ${settings.design === 'pro' ? '' : `<div class="su-shells">${Object.entries(SHELLS).map(([k, t]) => `<button type="button" class="choice ${settings.shell === k ? 'on' : ''}" data-sh="${k}">${shellPrev(k)}<b>${t.name}</b></button>`).join('')}</div>
         <div class="su-themes">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="choice ${settings.theme === k ? 'on' : ''}" data-th="${k}"><div class="th-prev th-${k}"><i></i><i></i><i></i></div><b>${t.name}</b></button>`).join('')}</div>
-        <div class="swatches su-sw">${ACCENTS.map(([n, c]) => `<button type="button" class="swatch ${settings.accent.toLowerCase() === c ? 'on' : ''}" title="${n}" data-ac="${c}" style="background:${c}"></button>`).join('')}</div>`;
+        <div class="swatches su-sw">${ACCENTS.map(([n, c]) => `<button type="button" class="swatch ${settings.accent.toLowerCase() === c ? 'on' : ''}" title="${n}" data-ac="${c}" style="background:${c}"></button>`).join('')}</div>`}`;
       case 2: return `
         <h2>Deine Spiele</h2>
         <p>Spiele aus deiner Steam-Bibliothek kann der Homescreen automatisch als Kacheln anlegen. Andere Spiele ziehst du einfach als Verknüpfung oder .exe ins Fenster.</p>
@@ -114,6 +115,7 @@ export function runSetup({ onDone = () => {} } = {}) {
     };
     el.querySelector('[data-back]')?.addEventListener('click', async () => { await leaveStep(); step--; render(); });
     el.querySelector('[data-skip]')?.addEventListener('click', finish);
+    el.querySelectorAll('[data-dsg]').forEach((b) => (b.onclick = () => { settings.design = b.dataset.dsg; apply('design'); render(); }));
     el.querySelectorAll('[data-sh]').forEach((b) => (b.onclick = () => { settings.shell = b.dataset.sh; apply('shell'); render(); }));
     el.querySelectorAll('[data-th]').forEach((b) => (b.onclick = () => { settings.theme = b.dataset.th; apply('theme'); render(); }));
     el.querySelectorAll('[data-ac]').forEach((b) => (b.onclick = () => { settings.accent = b.dataset.ac; apply('accent'); render(); }));

@@ -1,11 +1,11 @@
 {
-  "version": "1.6.0",
-  "notes": "Neues Layout „Lounge“: große Uhr, Spiele als große Karten (Pfeiltasten + Enter), Musik/Heute/Ranked/Discord-Karten und Statusleiste. Enthält die Sicherheits-Verbesserungen aus 1.5.1.",
-  "pub_date": "2026-12-17T11:55:20Z",
+  "version": "1.7.0",
+  "notes": "Zweites Hauptdesign „HomescreenPro“ mit Jahreszeiten-Kopf (Advent, Silvester, Geburtstag, Halloween), Spielejahr und Glückwünschen. Discord-Tasten wie ^ oder Num / funktionieren jetzt.",
+  "pub_date": "2026-12-17T16:56:23Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUxnWnZaamFDc0lVZmhwQVRnczZCbTZwWXc3UmVTUWxQT0xuWUltbi9JOEJPRzBYbTdJMitvWE9ETndwUG5TVFRQV0NCNldROVpzWnBlQ1M5OHlxU0FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTA4NTEzCWZpbGU6SG9tZXNjcmVlbl8xLjYuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS42LjAKb0NvVVBKak9WaUxCWjFRUEFJWEc0eVQ0MktQaE5NZEdkT0NLWXFDQVk2Wjlrd3RhN1ROM3Npei84TXhvUEdCQTMyVkwzbWdtWWdvTEV4QzhFUzJCRHc9PQo=",
-      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.6.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUR3h0ZG5vd2tXaUoxd2V6R0taVVVmQndNTnVNS1g3VXRPZUtyTlZDVEtnbFk1WFhmSHVDdTZUNkdNWTA2OGE4ZmZqWDRZTWJSK1Y3amlKUE9iUlFVTUY5QVo0dENFeEFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTI2NTc3CWZpbGU6SG9tZXNjcmVlbl8xLjcuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS43LjAKY1dzU28vOUVTV08wR2UxTjdRRFo5VmgrWjZkZnNOL1FwK1NXcGFYOUpTS21TcWVtYURtMnR1WnZZOGhuVG1Vd2hldUEva3cwWHJHWWJmaGFqd2pKRHc9PQo=",
+      "url": "https://raw.githubusercontent.com/Halgoo/HomescreenPro/main/updates/Homescreen_1.7.0_x64-setup.exe"
     }
   }
 }

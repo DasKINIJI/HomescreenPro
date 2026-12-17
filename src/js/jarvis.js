@@ -422,6 +422,10 @@ async function local(raw) {
   let m;
 
   if (/^(danke|nichts|vergiss es|abbrechen|stopp?|schon gut|passt)\b/.test(t)) return sir(pick(['Gern geschehen, {t}.', 'Jederzeit.', 'Ich bin da, wenn Sie mich brauchen.']));
+  if (/kerze(n)? (aus ?pusten|auspusten|ausblasen)|puste? die kerze/.test(t)) {
+    window.dispatchEvent(new Event('pro-candles'));
+    return sir(pick(['Puh! Alle Kerzen aus. Wünsch dir was, {t}.', 'Erledigt. Alles Gute zum Geburtstag, {t}!']));
+  }
   if (/(hör auf zuzuhören|geh schlafen|sprachassistent aus|mikrofon aus|ruhemodus)/.test(t)) {
     J().enabled = false; saveSettings('jarvis'); restartWake();
     return sir('Ich ziehe mich zurück, {t}. Zum Aufwecken bitte oben auf meinen Namen klicken.');

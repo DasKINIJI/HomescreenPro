@@ -9,7 +9,13 @@ import { emit } from './data.js';
 import { toast } from './ui.js';
 
 const SERVER = 'https://ntfy.sh/';
-export const feed = { list: [], error: '', at: 0 };
+export const feed = { list: [], wishes: [], error: '', at: 0 };
+
+/** Hat der Nutzer heute Geburtstag? (Einstellung unter HomescreenPro, nur Tag und Monat) */
+export function isMyBirthday(d = new Date()) {
+  const b = settings.pro?.birthday;
+  return !!b && b === `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 let keyCache = null; // { code, key, topic }
 const enc = new TextEncoder();
@@ -63,7 +69,7 @@ export async function publishStatus(game) {
   if (!active()) return;
   try {
     const { topic } = await keys();
-    const body = await seal({ i: me(), n: (settings.name || 'Jemand').slice(0, 30), g: myGame.slice(0, 60), s: mySince, t: Date.now() });
+    const body = await seal({ i: me(), n: (settings.name || 'Jemand').slice(0, 30), g: myGame.slice(0, 60), s: mySince, t: Date.now(), b: isMyBirthday() ? 1 : 0 });
     const [st] = await invoke('http_request', { method: 'POST', url: SERVER + topic, headers: { 'content-type': 'text/plain' }, body });
     if (st < 400) lastSent = Date.now();
   } catch { /* naechster Versuch beim naechsten Mal */ }
@@ -74,20 +80,24 @@ export async function loadFeed() {
   if (!active()) { feed.list = []; feed.error = ''; emit('friends'); return; }
   try {
     const { topic } = await keys();
-    const [st, text] = await invoke('http_request', { method: 'GET', url: `${SERVER}${topic}/json?poll=1&since=12h` });
+    const [st, text] = await invoke('http_request', { method: 'GET', url: `${SERVER}${topic}/json?poll=1&since=24h` });
     if (st >= 400) throw new Error('HTTP ' + st);
     const latest = {};
+    const wishes = [];
     for (const line of String(text).split('\n')) {
       if (!line.trim()) continue;
       let m; try { m = JSON.parse(line); } catch { continue; }
       if (m.event !== 'message') continue;
       let d; try { d = await open(m.message); } catch { continue; }
       if (!d?.i || typeof d.t !== 'number') continue;
+      if (d.k === 'w') { if (d.to === settings.friends.me && typeof d.w === 'string') wishes.push({ i: d.i, n: String(d.n || 'Jemand').slice(0, 30), w: d.w.slice(0, 200), t: d.t }); continue; }
+      if (Date.now() - d.t > 12 * 3600 * 1000) continue;
       if (!latest[d.i] || latest[d.i].t < d.t) latest[d.i] = d;
     }
     const old = Object.fromEntries(feed.list.map((x) => [x.i, x]));
-    feed.list = Object.values(latest).map((d) => ({ i: d.i, n: String(d.n || 'Jemand'), g: String(d.g || ''), s: d.s || d.t, t: d.t, self: d.i === settings.friends.me }))
+    feed.list = Object.values(latest).map((d) => ({ i: d.i, n: String(d.n || 'Jemand'), g: String(d.g || ''), s: d.s || d.t, t: d.t, b: !!d.b, self: d.i === settings.friends.me }))
       .sort((a, b) => (b.g ? 1 : 0) - (a.g ? 1 : 0) || b.t - a.t);
+    feed.wishes = wishes.sort((a, b) => b.t - a.t).slice(0, 20);
     feed.error = ''; feed.at = Date.now();
     if (settings.friends.notify && Object.keys(old).length) {
       for (const f of feed.list) if (!f.self && f.g && isFresh(f) && old[f.i]?.g !== f.g) toast(`${f.n} spielt jetzt ${f.g}`);
@@ -97,6 +107,20 @@ export async function loadFeed() {
   }
   emit('friends');
 }
+
+/** Glueckwunsch (oder kurze Nachricht) an einen Freund der Gruppe senden, verschluesselt wie der Status */
+let lastWish = 0;
+export async function sendWish(to, text) {
+  const w = String(text || '').trim().slice(0, 200);
+  if (!active() || !to || !w) throw new Error('Freunde-Funktion ist nicht eingerichtet');
+  if (Date.now() - lastWish < 5000) throw new Error('Bitte kurz warten');
+  const { topic } = await keys();
+  const body = await seal({ k: 'w', i: me(), n: (settings.name || 'Jemand').slice(0, 30), to, w, t: Date.now() });
+  const [st] = await invoke('http_request', { method: 'POST', url: SERVER + topic, headers: { 'content-type': 'text/plain' }, body });
+  if (st >= 400) throw new Error('Senden fehlgeschlagen');
+  lastWish = Date.now();
+}
+export const friendsActive = () => active();
 
 /** Status gilt als aktuell, wenn er juenger als 35 Minuten ist (es wird alle 15 Min. erneuert) */
 export const isFresh = (f) => Date.now() - f.t < 35 * 60 * 1000;

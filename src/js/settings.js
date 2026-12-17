@@ -321,10 +321,10 @@ function tabHtml(tab) {
             Jetzt hören deine Freunde deine Stimme und die Sounds. Tipp: Discord hat auch ein eigenes Soundboard.</div>`
         + `<div class="section-label">Discord per Sprache</div>`
         + `<div class="help" style="margin-top:0">Jarvis versteht „Discord stumm“, „Discord Ton aus“ und „Verlass den Sprachkanal“. Dafür drückt er Tastenkürzel, die du <b>einmal in Discord einträgst</b>:<br>
-            Discord → Einstellungen (Zahnrad) → <b>Tastenbelegung</b> → „Tastenbelegung hinzufügen“ → Aktion wählen → ins Feld klicken und die Tasten drücken:</div>`
-        + row('Stummschalten (an/aus)', 'Discord-Aktion: „Stummschalten umschalten“', `<input class="input" data-dk="mute" value="${esc(dk.mute)}">`)
-        + row('Ton aus (an/aus)', 'Discord-Aktion: „Ein-/Ausgabe deaktivieren umschalten“', `<input class="input" data-dk="deafen" value="${esc(dk.deafen)}">`)
-        + row('Sprachkanal verlassen', 'Discord-Aktion: „Sprachkanal verlassen“', `<input class="input" data-dk="leave" value="${esc(dk.leave)}">`)
+            Discord → Einstellungen (Zahnrad) → <b>Tastenbelegung</b> → „Tastenbelegung hinzufügen“ → Aktion wählen → ins Feld klicken und die Tasten drücken. <b>Danach hier unten genauso</b>: ins Feld klicken und dieselben Tasten drücken (Entf löscht).</div>`
+        + row('Stummschalten (an/aus)', 'Discord-Aktion: „Stummschalten umschalten“', `<input class="input" data-dk="mute" value="${esc(dk.mute)}" placeholder="Hier klicken und Tasten drücken" readonly>`)
+        + row('Ton aus (an/aus)', 'Discord-Aktion: „Ein-/Ausgabe deaktivieren umschalten“', `<input class="input" data-dk="deafen" value="${esc(dk.deafen)}" placeholder="Hier klicken und Tasten drücken" readonly>`)
+        + row('Sprachkanal verlassen', 'Discord-Aktion: „Sprachkanal verlassen“', `<input class="input" data-dk="leave" value="${esc(dk.leave)}" placeholder="Hier klicken und Tasten drücken" readonly>`)
         + row('Testen', 'Discord muss laufen.', `<button class="btn small" data-dkt="mute">Stumm</button> <button class="btn small" data-dkt="deafen">Ton</button>`)
         + `<div class="help">Die Kürzel sind absichtlich ungewöhnlich (Strg + Umschalt + Alt + F9 …), damit sie in Spielen nichts auslösen. Discord erlaubt keine andere Fernsteuerung ohne eigene Entwickler-App.</div>`;
       break;
@@ -351,7 +351,13 @@ function tabHtml(tab) {
       break;
     case 'design':
       html = head('Farben & Design', 'Design, Akzentfarbe, Hintergrund und Größe.')
-        + `<div class="section-label">Aufbau (Layout)</div>
+        + `<div class="section-label">Hauptdesign</div>
+          <div class="choice-grid theme-grid">
+            <button class="choice ${settings.design !== 'pro' ? 'on' : ''}" data-design-pick="home">${shellPrev(settings.shell)}<b>Homescreen <small class="muted">(Standard)</small></b><small>Das bisherige Design mit allen Layouts und Stilen zum Auswählen.</small></button>
+            <button class="choice ${settings.design === 'pro' ? 'on' : ''}" data-design-pick="pro"><div class="sh-prev sh-pro"><i class="sp-top"></i><i class="sp-scene"></i><i class="sp-lrow"><i></i><i></i><i></i><i></i><i></i></i><i class="sp-panel"></i><i class="sp-status"></i></div><b>HomescreenPro</b><small>Ruhiges Grau, große Spielkarten und ein Kopfbereich, der sich zu Advent, Silvester, Halloween und deinem Geburtstag verwandelt.</small></button>
+          </div>`
+        + (settings.design === 'pro' ? proOptions() : '')
+        + `<div class="${settings.design === 'pro' ? 'pro-hidden' : ''}"><div class="section-label">Aufbau (Layout)</div>
           <div class="choice-grid theme-grid">${Object.entries(SHELLS).map(([k, t]) => `
             <button class="choice ${settings.shell === k ? 'on' : ''}" data-shell-pick="${k}">${shellPrev(k)}<b>${t.name}${k === 'classic' ? ' <small class="muted">(Standard)</small>' : ''}</b><small>${t.desc}</small></button>`).join('')}</div>
           <div class="section-label">Stil</div>
@@ -364,7 +370,7 @@ function tabHtml(tab) {
           <div class="choice-grid">${Object.entries(BACKGROUNDS).map(([k, b]) => `
             <button class="choice ${settings.background === k ? 'on' : ''}" data-bg="${k}">
               <div class="bg-prev" style="background:${b.gradient ? `radial-gradient(circle at 80% 0%, ${settings.accent}55, transparent 70%), ${b.v[0]}` : `linear-gradient(90deg, ${b.v[1]} 25%, ${b.v[0]} 25%, ${b.v[0]} 40%, ${b.v[2]} 40%)`}"></div>
-              <b>${b.name}</b></button>`).join('')}</div>
+              <b>${b.name}</b></button>`).join('')}</div></div>
           <div class="section-label">Darstellung</div>`
         + row('Glas-Effekt', 'Karten leicht durchsichtig mit Unschärfe.', sw('glass', settings.glass))
         + `<div class="section-label">Eigenes Hintergrundbild oder -video</div>`
@@ -547,6 +553,42 @@ function tabHtml(tab) {
 }
 
 /** Kleine Skizze eines Layouts fuer die Auswahl */
+function proOptions() {
+  const sc = settings.pro.scenes;
+  const t = (k, on) => `<label class="switch"><input type="checkbox" data-pro-scene="${k}" ${on ? 'checked' : ''}><span></span></label>`;
+  const bd = settings.pro.birthday ? `2000-${settings.pro.birthday}` : '';
+  return `<div class="section-label">HomescreenPro</div>`
+    + row('Mein Geburtstag', 'Nur Tag und Monat zählen. An dem Tag gibt es Torte, und deine Freunde in der App sehen es.', `<input type="date" class="input" id="proBday" value="${bd}" style="width:170px">`)
+    + row('Advent', 'Kranz mit Kerzen und Adventskalender (1. Advent bis 24.12.).', t('advent', sc.advent))
+    + row('Silvester', 'Feuerwerk, Countdown und „Dein Spielejahr“ (27.12. bis 1.1.).', t('newyear', sc.newyear))
+    + row('Geburtstag', 'Torte und Glückwünsche von Freunden.', t('birthday', sc.birthday))
+    + row('Halloween', 'Kürbisse, Mond und Orange (24. bis 31.10.).', t('halloween', sc.halloween))
+    + row('Spiel-Logos statt Formen', 'Zeigt auf den Spielkarten das Logo aus der .exe statt der gezeichneten Form.', `<label class="switch"><input type="checkbox" id="proLogos" ${settings.pro.logos ? 'checked' : ''}><span></span></label>`);
+}
+
+// Tastendruck -> Text wie "Strg+Umschalt+F9" oder "Num /" (passt zu send_keys in play.rs).
+const CODE_NAMES = { Space: 'Leertaste', Enter: 'Enter', Pause: 'Pause', Insert: 'Einfg', Delete: 'Entf', Home: 'Pos1', End: 'Ende', PageUp: 'BildAuf', PageDown: 'BildAb',
+  ArrowUp: 'Hoch', ArrowDown: 'Runter', ArrowLeft: 'Links', ArrowRight: 'Rechts', ScrollLock: 'Rollen', PrintScreen: 'Druck',
+  NumpadDivide: 'Num /', NumpadMultiply: 'Num *', NumpadSubtract: 'Num -', NumpadAdd: 'Num +', NumpadDecimal: 'Num ,', NumpadEnter: 'Num Enter' };
+export function comboFromEvent(e) {
+  if (['Control', 'Shift', 'Alt', 'AltGraph', 'Meta', 'OS'].includes(e.key)) return '';
+  let k = CODE_NAMES[e.code];
+  if (!k && /^Key[A-Z]$/.test(e.code)) k = e.code.slice(3);
+  else if (!k && /^Digit\d$/.test(e.code)) k = e.code.slice(5);
+  else if (!k && /^Numpad\d$/.test(e.code)) k = 'Num ' + e.code.slice(6);
+  else if (!k && /^F\d{1,2}$/.test(e.code)) k = e.code;
+  else if (!k && e.code === 'Backquote') k = '^';
+  else if (!k && e.key === 'Dead') k = e.code === 'Equal' ? '´' : '^';
+  else if (!k && e.key && e.key.length === 1) k = e.key.toLowerCase();
+  if (!k) return '';
+  const m = [];
+  if (e.ctrlKey) m.push('Strg');
+  if (e.shiftKey && !(k.length === 1 && !/[a-z0-9]/i.test(k))) m.push('Umschalt');
+  if (e.altKey) m.push('Alt');
+  if (e.metaKey) m.push('Win');
+  return [...m, k].join('+');
+}
+
 export function shellPrev(k) {
   const P = {
     classic: '<i class="sp-side"></i><i class="sp-main"><i></i><i></i><i></i><i></i></i><i class="sp-right"></i>',
@@ -915,7 +957,14 @@ function bind(tab) {
       if (n) { saveSp(); toast(`${n} Sound${n > 1 ? 's' : ''} hinzugefügt`); }
       show('soundpad');
     };
-    $$('[data-dk]').forEach((el) => (el.onchange = () => { settings.discordKeys[el.dataset.dk] = el.value.trim(); saveSettings('discordKeys'); }));
+    $$('[data-dk]').forEach((el) => (el.onkeydown = (e) => {
+      if (e.key === 'Tab') return;
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Escape') { el.blur(); return; }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey) { el.value = ''; }
+      else { const c = comboFromEvent(e); if (!c) return; el.value = c; }
+      settings.discordKeys[el.dataset.dk] = el.value; saveSettings('discordKeys');
+    }));
     $$('[data-dkt]').forEach((el) => (el.onclick = async () => toast(String(await FX.discordAction(el.dataset.dkt)))));
   }
   if (tab === 'friends') {
@@ -951,6 +1000,10 @@ function bind(tab) {
     $('#accentPick').oninput = (e) => { settings.accent = e.target.value; changed('accent'); };
     $('#accentPick').onchange = () => show('design');
     $$('[data-bg]').forEach((el) => (el.onclick = () => { settings.background = el.dataset.bg; changed('background'); show('design'); }));
+    $$('[data-design-pick]').forEach((el) => (el.onclick = () => { settings.design = el.dataset.designPick; changed('design'); show('design'); toast(settings.design === 'pro' ? 'Hauptdesign: HomescreenPro' : 'Hauptdesign: Homescreen'); }));
+    $$('[data-pro-scene]').forEach((el) => (el.onchange = () => { settings.pro.scenes[el.dataset.proScene] = el.checked; changed('pro'); }));
+    const pl = $('#proLogos'); if (pl) pl.onchange = () => { settings.pro.logos = pl.checked; changed('pro'); };
+    const pb = $('#proBday'); if (pb) pb.onchange = () => { const m = pb.value.match(/^\d{4}-(\d\d-\d\d)$/); settings.pro.birthday = m ? m[1] : ''; changed('pro'); };
     $$('[data-shell-pick]').forEach((el) => (el.onclick = () => { settings.shell = el.dataset.shellPick; changed('shell'); show('design'); toast(`Layout: ${SHELLS[settings.shell].name}`); }));
     $$('[data-theme-pick]').forEach((el) => (el.onclick = () => { settings.theme = el.dataset.themePick; changed('theme'); show('design'); toast(`Design: ${THEMES[settings.theme].name}`); }));
   }

@@ -179,6 +179,18 @@ Die Stile (Klassisch, Milchglas, Neon, Klar) und die Akzentfarbe lassen sich mit
 - Vier Karten: **Läuft gerade** (Musik mit Lautstärke), **Heute** (Wetter, 5 Tage, Termine, To-dos, Notiz), **Ranked** (Valorant und LoL, Patchnotizen), **Discord-Server** (wer online ist, wer live streamt).
 - Unten eine Statusleiste mit CPU, RAM, GPU, Netz, Ping und Laufzeit sowie Schnellknöpfen (Ton, Fokus, Layout, Mini-Leiste, PC sperren, Ausblenden).
 
+## 4h. Neu in Version 1.7: Zweites Hauptdesign „HomescreenPro“
+
+- **Einstellungen → Farben & Design → Hauptdesign**: „Homescreen“ (wie bisher, mit allen Layouts und Stilen) oder **„HomescreenPro“**. Auch in der Ersteinrichtung wählbar. Standard bleibt „Homescreen“.
+- HomescreenPro: ruhiges Grau, große Spielkarten mit gezeichneten Formen (oder auf Wunsch mit Logo), Musik/Heute/Ranked/Discord als eine Fläche, Statusleiste unten.
+- Der Kopfbereich verwandelt sich automatisch:
+  - **Advent** (1. Advent bis 24.12.): Kranz mit so vielen brennenden Kerzen wie Advent ist, dazu der Adventskalender.
+  - **Silvester** (27.12. bis 1.1.): Feuerwerk, Countdown zum neuen Jahr und die Karte „Dein Spielejahr“.
+  - **Geburtstag**: Trag unter HomescreenPro „Mein Geburtstag“ ein. Dann gibt es Torte; „Jarvis, Kerzen auspusten“ oder ein Klick auf die Torte pustet sie aus. Deine Freunde sehen es in ihrer App (Freunde-Funktion) und können gratulieren, die Glückwünsche erscheinen bei dir.
+  - **Halloween** (24. bis 31.10.): Kürbisse, Mond, Fledermäuse und Orange.
+  - Jede Szene kann einzeln ausgeschaltet werden.
+- **Discord-Tasten (Jarvis „Discord stumm“)**: Ins Feld klicken und einfach die Taste drücken, z. B. ^ oder Num /. Entf löscht das Feld.
+
 ## 5. Sicherung
 
 Einstellungen → Sichern & Teilen → **Exportieren** speichert alles (Einstellungen, Notizen, Termine) als Datei Schlüssel sind darin nur enthalten, wenn „Schlüssel mitsichern“ an ist.

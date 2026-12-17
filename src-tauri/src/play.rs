@@ -134,25 +134,76 @@ pub fn sound_stop() {
 
 // ---------------------------------------------------------------- Tastenkuerzel (Discord)
 
+/// Zerlegt "Strg+Umschalt+F9" in Teile. Ein "+" am Ende ist die Plus-Taste selbst.
+fn combo_parts(combo: &str) -> Vec<String> {
+    let c = combo.trim();
+    let (body, plus) = if c.len() > 1 && c.ends_with("++") { (&c[..c.len() - 2], true) } else if c == "+" { ("", true) } else { (c, false) };
+    let mut v: Vec<String> = body.split('+').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+    if plus { v.push("+".into()); }
+    v
+}
+
 #[cfg(windows)]
 pub fn send_keys(combo: &str) -> Result<(), String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     let mut mods: Vec<u16> = Vec::new();
     let mut key: Option<u16> = None;
-    for part in combo.split('+').map(|s| s.trim().to_lowercase()) {
-        let vk: u16 = match part.as_str() {
-            "strg" | "ctrl" | "control" => { mods.push(VK_CONTROL.0); continue; }
-            "umschalt" | "shift" => { mods.push(VK_SHIFT.0); continue; }
-            "alt" => { mods.push(VK_MENU.0); continue; }
-            "win" => { mods.push(VK_LWIN.0); continue; }
+    let add_mod = |m: u16, mods: &mut Vec<u16>| if !mods.contains(&m) { mods.push(m) };
+    for part in combo_parts(combo) {
+        let p = part.as_str();
+        let num = p.strip_prefix("num").map(|r| r.trim().to_string());
+        let vk: u16 = match p {
+            "strg" | "ctrl" | "control" => { add_mod(VK_CONTROL.0, &mut mods); continue; }
+            "umschalt" | "shift" => { add_mod(VK_SHIFT.0, &mut mods); continue; }
+            "alt" => { add_mod(VK_MENU.0, &mut mods); continue; }
+            "altgr" => { add_mod(VK_CONTROL.0, &mut mods); add_mod(VK_MENU.0, &mut mods); continue; }
+            "win" => { add_mod(VK_LWIN.0, &mut mods); continue; }
             s if s.len() == 1 && s.chars().next().unwrap().is_ascii_alphanumeric() => s.to_ascii_uppercase().as_bytes()[0] as u16,
-            s if s.starts_with('f') && s[1..].parse::<u16>().map(|n| (1..=24).contains(&n)).unwrap_or(false) => VK_F1.0 + s[1..].parse::<u16>().unwrap() - 1,
+            s if s.starts_with('f') && s.len() > 1 && s[1..].parse::<u16>().map(|n| (1..=24).contains(&n)).unwrap_or(false) => VK_F1.0 + s[1..].parse::<u16>().unwrap() - 1,
             "pause" => VK_PAUSE.0,
             "einfg" | "insert" => VK_INSERT.0,
+            "entf" | "delete" | "del" => VK_DELETE.0,
             "pos1" | "home" => VK_HOME.0,
             "ende" | "end" => VK_END.0,
             "bildauf" | "pageup" => VK_PRIOR.0,
             "bildab" | "pagedown" => VK_NEXT.0,
+            "leertaste" | "leer" | "space" => VK_SPACE.0,
+            "enter" | "eingabe" => VK_RETURN.0,
+            "tab" => VK_TAB.0,
+            "esc" => VK_ESCAPE.0,
+            "rollen" | "scrolllock" => VK_SCROLL.0,
+            "druck" | "print" => VK_SNAPSHOT.0,
+            "hoch" | "up" | "↑" => VK_UP.0,
+            "runter" | "down" | "↓" => VK_DOWN.0,
+            "links" | "left" | "←" => VK_LEFT.0,
+            "rechts" | "right" | "→" => VK_RIGHT.0,
+            // Ein einzelnes "/" oder "*" ist auf deutscher Tastatur fast immer der Ziffernblock.
+            "/" => VK_DIVIDE.0,
+            "*" => VK_MULTIPLY.0,
+            _ if num.is_some() => {
+                let n = num.unwrap();
+                match n.as_str() {
+                    "/" => VK_DIVIDE.0, "*" => VK_MULTIPLY.0, "-" => VK_SUBTRACT.0, "+" => VK_ADD.0,
+                    "," | "." => VK_DECIMAL.0, "enter" => VK_RETURN.0,
+                    d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => VK_NUMPAD0.0 + (d.as_bytes()[0] - b'0') as u16,
+                    _ => return Err(format!("Unbekannte Taste: {part}")),
+                }
+            }
+            s if s.chars().count() == 1 => {
+                // Sonderzeichen (^, ß, ´, ü, ö, ä, +, #, <, -, . …) ueber das aktuelle Tastaturlayout.
+                let ch = s.chars().next().unwrap();
+                let mut buf = [0u16; 2];
+                let r = if ch.len_utf16() == 1 { unsafe { VkKeyScanW(ch.encode_utf16(&mut buf)[0]) } } else { -1 };
+                if r == -1 {
+                    match ch { '^' => 0xDC, _ => return Err(format!("Unbekannte Taste: {part}")) }
+                } else {
+                    let st = ((r as u16) >> 8) & 0xFF;
+                    if st & 1 != 0 { add_mod(VK_SHIFT.0, &mut mods); }
+                    if st & 2 != 0 { add_mod(VK_CONTROL.0, &mut mods); }
+                    if st & 4 != 0 { add_mod(VK_MENU.0, &mut mods); }
+                    (r as u16) & 0xFF
+                }
+            }
             _ => return Err(format!("Unbekannte Taste: {part}")),
         };
         key = Some(vk);

@@ -62,6 +62,9 @@ const DEFAULTS = {
   gallery: { dirs: [] },
   spotify: { clientId: '', pinned: [] },
   rightMode: 'today',
+  // Hauptdesign: 'home' (bisher, Standard) oder 'pro' (HomescreenPro, ab 1.7)
+  design: 'home',
+  pro: { scenes: { advent: true, newyear: true, birthday: true, halloween: true }, logos: false, birthday: '' },
   jarvis: { enabled: false, wake: 'Jarvis', title: 'Sir', voice: '', rate: 1.05, pitch: 0.95, sens: 0.5, chime: true, apiKey: '', brain: '', groqKey: '', geminiKey: '', aiPrivate: false },
   shortcuts: [],
   focus: { withPomodoro: true, dnd: true, muteDiscord: false, hidePanel: true },
@@ -157,6 +160,8 @@ if ((settings.schema || 1) < 2) {
   if (!THEMES_KEYS.includes(settings.theme)) settings.theme = 'classic';
 }
 if (!['classic', 'command', 'hub', 'planner', 'lounge'].includes(settings.shell)) settings.shell = 'classic';
+if (!['home', 'pro'].includes(settings.design)) settings.design = 'home';
+if (!/^(\d\d-\d\d)?$/.test(settings.pro.birthday || '')) settings.pro.birthday = '';
 settings.schema = SCHEMA;
 
 // ---------- Seiten / Profile (Gaming, Arbeit, Chill) ----------
@@ -279,7 +284,7 @@ export const usage = load(UKEY, {});
 export function saveUsage() { localStorage.setItem(UKEY, JSON.stringify(usage)); }
 
 // ---------- Design teilen (ohne persoenliche Daten) ----------
-const DESIGN_KEYS = ['accent', 'background', 'glass', 'scale', 'effect', 'effectAmount', 'snowCaps', 'rightbar', 'showSeconds', 'theme', 'shell'];
+const DESIGN_KEYS = ['accent', 'background', 'glass', 'scale', 'effect', 'effectAmount', 'snowCaps', 'rightbar', 'showSeconds', 'theme', 'shell', 'design'];
 export function exportDesign() {
   const d = { v: 1, profiles: settings.profiles.map((p) => ({ name: p.name, icon: p.icon, from: p.from, layout: p.layout.map((w) => [w.id, w.size, w.on ? 1 : 0]) })) };
   for (const k of DESIGN_KEYS) d[k] = settings[k];

@@ -423,6 +423,7 @@ function renderUser() {
   $('#userName').textContent = settings.name || 'Name eingeben';
   $('#avatar').textContent = (settings.name || 'I').slice(0, 1).toUpperCase();
   $('#brandName').textContent = settings.brand || 'Homescreen';
+  $('#brandName').classList.toggle('brand-default', !settings.brand || settings.brand === 'Homescreen');
 }
 
 // ---------------------------------------------------------------- Suche & Sprachsteuerung (Strg + K)
@@ -734,7 +735,8 @@ function onChange(key) {
   if (['accent', 'background', 'glass', 'scale', 'rightbar', 'theme', 'perf'].includes(key)) { applyTheme(); if (key === 'rightbar') renderRight(); if (key === 'accent') applyEffect(); }
   if (['effect', 'effectAmount', 'snowCaps'].includes(key)) { applyEffect(); renderHero(); }
   if (key === 'layout') renderGrid();
-  if (key === 'shell') { applyShell(); renderNav(); setTimeout(applyEffect, 50); }
+  if (key === 'shell' || key === 'design') { applyShell(); renderNav(); setTimeout(applyEffect, 50); }
+  if (key === 'pro') applyShell();
   if (key === 'profiles') { if (!settings.profiles.find((p) => p.id === settings.activeProfile)) { settings.activeProfile = settings.profiles[0].id; settings.layout = settings.profiles[0].layout; saveSettings('layout'); } renderProfiles(); renderGrid(); lastAuto = null; checkAutoProfile(true); }
   if (key === 'name' || key === 'brand') { renderUser(); renderHero(); }
   if (key === 'showSeconds') renderHero();

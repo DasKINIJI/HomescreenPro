@@ -20,7 +20,8 @@ export const SHELLS = {
   planner: { name: 'Tagesplaner', desc: 'Drei Spalten: links Uhr, Wetter und dein Tag, Mitte Widgets, rechts Musik und Discord.' },
   lounge: { name: 'Lounge', desc: 'Menü oben, große Uhr, Spiele als große Karten (Pfeiltasten + Enter), vier Info-Karten und Statusleiste unten.' },
 };
-export const currentShell = () => (SHELLS[settings.shell] ? settings.shell : 'classic');
+// Im Hauptdesign HomescreenPro gilt immer der Lounge-Aufbau.
+export const currentShell = () => (settings.design === 'pro' ? 'lounge' : SHELLS[settings.shell] ? settings.shell : 'classic');
 
 export async function launchGame(g) {
   try {
@@ -46,6 +47,7 @@ export function applyShell() {
   ['#dock', '#hubBanner', '#planCol'].forEach((id) => $(id)?.remove());
   stopLounge();
   if (s === 'classic') delete document.body.dataset.layout; else document.body.dataset.layout = s;
+  if (settings.design === 'pro') document.body.dataset.design = 'pro'; else delete document.body.dataset.design;
   document.body.classList.toggle('rail', s === 'hub' || s === 'planner');
 
   if (s === 'lounge') startLounge(launchGame);

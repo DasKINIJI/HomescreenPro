@@ -4,7 +4,7 @@ import { settings } from './store.js';
 import { on } from './data.js';
 import { openSettings, toast } from './ui.js';
 import { esc } from './widgets.js';
-import { feed, loadFeed, isFresh, validCode } from './friends.js';
+import { feed, loadFeed, isFresh, validCode, sendWish } from './friends.js';
 import { playSound } from './features.js';
 import { invoke } from './api.js';
 
@@ -33,11 +33,19 @@ export const WIDGETS4 = {
         body.innerHTML = `<div class="fr-list">${list.map((x) => {
           const fresh = isFresh(x);
           const status = fresh ? (x.g ? `spielt <b>${esc(x.g)}</b> <small>${dur(x.s)}</small>` : 'online') : `zuletzt ${ago(x.t)}${x.g ? ' · ' + esc(x.g) : ''}`;
-          return `<div class="fr-row ${fresh ? (x.g ? 'playing' : 'online') : 'off'}"><span class="fr-av">${esc(x.n.slice(0, 1).toUpperCase())}</span><div><b>${esc(x.n)}${x.self ? ' <small>(du)</small>' : ''}</b><span>${status}</span></div></div>`;
+          const bday = x.b && !x.self && Date.now() - x.t < 24 * 3600 * 1000;
+          return `<div class="fr-row ${fresh ? (x.g ? 'playing' : 'online') : 'off'}"><span class="fr-av">${esc(x.n.slice(0, 1).toUpperCase())}</span><div><b>${esc(x.n)}${x.self ? ' <small>(du)</small>' : ''}</b><span>${status}</span>${bday ? `<span class="fr-bd">🎂 hat heute Geburtstag <button class="btn small" data-wish="${esc(x.i)}">Gratulieren</button></span>` : ''}</div></div>`;
         }).join('')}</div>${feed.error ? `<div class="help warn">${esc(feed.error)}</div>` : ''}`;
       };
+      body.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-wish]'); if (!b) return;
+        const row = b.closest('.fr-bd');
+        row.innerHTML = `<form class="add-row fr-wish"><input class="grow" maxlength="200" placeholder="Dein Glückwunsch …"><button class="btn small primary">Senden</button></form>`;
+        const f = row.querySelector('form'); f.querySelector('input').focus();
+        f.onsubmit = async (ev) => { ev.preventDefault(); try { await sendWish(b.dataset.wish, f.querySelector('input').value); toast('Glückwunsch gesendet'); draw(); } catch (err) { toast(String(err.message || err), true); } };
+      });
       draw();
-      const a = on('friends', draw), b = on('tick', () => { if (new Date().getSeconds() === 0) draw(); });
+      const a = on('friends', () => { if (!body.querySelector('.fr-wish')) draw(); }), b = on('tick', () => { if (new Date().getSeconds() === 0 && !body.querySelector('.fr-wish')) draw(); });
       return () => { a(); b(); };
     },
   },

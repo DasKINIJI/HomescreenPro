@@ -11,9 +11,15 @@ import { openSettings, toast } from './ui.js';
 import { setFocus } from './focus.js';
 import { prettyKey } from './settings.js';
 import * as D14 from './data14.js';
+import { isPro, season, sceneFor, gameArt, yearStats, fmtH } from './pro.js';
+import { feed, isFresh, sendWish, friendsActive } from './friends.js';
+import { habits } from './store.js';
+import { habitStreak } from './widgets3.js';
 
 const $ = (s) => document.querySelector(s);
-let offs = [], timers = [], sel = 0, tab = 'games', tabCleanup = null;
+let offs = [], timers = [], sel = 0, tab = 'games', tabCleanup = null, sceneKey = '', shots = { n: 0, at: 0 };
+const CANDLE_KEY = 'homescreen.pro.candles';
+const SHOTS_KEY = 'homescreen.pro.shotsSeen';
 
 const fmtDur = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
 const sumDay = (k) => Object.values(playtime[k] || {}).reduce((a, b) => a + b, 0);
@@ -41,12 +47,14 @@ function nextEvent() {
 }
 const dayShort = (d) => d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '') + ' ' + d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) + '.';
 
+let launchGameRef = () => {};
 export function startLounge(launchGame) {
   stopLounge();
+  launchGameRef = launchGame;
   const host = document.createElement('div');
   host.id = 'lounge';
   host.innerHTML = `
-    <header class="lg-head"><div class="lg-time"></div><div class="lg-date"></div><div class="lg-next"></div></header>
+    <header class="lg-head"><div class="lg-bg"></div><div class="lg-time"></div><div class="lg-date"></div><div class="lg-mid"></div><div class="lg-next"></div></header>
     <div class="lg-tabs"></div>
     <div class="lg-stage"></div>
     <div class="lg-cards"><section class="lg-card" data-c="music"></section><section class="lg-card" data-c="today"></section><section class="lg-card" data-c="ranked"></section><section class="lg-card" data-c="discord"></section></div>`;
@@ -71,6 +79,7 @@ export function startLounge(launchGame) {
     top: () => drawTop(extra),
   };
   Object.values(draw).forEach((f) => safe(f));
+  const win = (ev, f) => { window.addEventListener(ev, f); offs.push(() => window.removeEventListener(ev, f)); };
   const sub = (t, ...fs) => offs.push(on(t, () => fs.forEach((f) => safe(f))));
   sub('media', draw.music); sub('audio', draw.music);
   sub('weather', draw.today, draw.head); sub('events', draw.today, draw.head); sub('newday', draw.today, draw.head);
@@ -78,7 +87,11 @@ export function startLounge(launchGame) {
   sub('discord', draw.discord); sub('streams', draw.discord, draw.tabs);
   sub('games', draw.stage); sub('gameicons', draw.stage); sub('running', draw.stage); sub('playtime', draw.tabs);
   sub('stats', draw.status); sub('net', draw.status);
-  const win = (ev, f) => { window.addEventListener(ev, f); offs.push(() => window.removeEventListener(ev, f)); };
+  sub('friends', draw.discord, draw.stage);
+  win('pro-candles', () => { localStorage.setItem(CANDLE_KEY, dayKey(new Date())); sceneKey = ''; safe(draw.head); });
+  host.querySelector('.lg-head').addEventListener('click', (e) => { if (e.target.closest('.pro-cake')) window.dispatchEvent(new Event('pro-candles')); });
+  loadShots(() => safe(draw.tabs));
+  timers.push(setInterval(() => loadShots(() => safe(draw.tabs)), 15 * 60 * 1000));
   win('games-changed', () => safe(draw.stage)); win('todos-changed', () => safe(draw.today)); win('events-changed', () => { safe(draw.today); safe(draw.head); });
   win('keydown', (e) => onKey(e, launchGame));
   timers.push(setInterval(() => { safe(draw.head); }, 1000));
@@ -91,6 +104,7 @@ export function stopLounge() {
   timers.forEach(clearInterval); timers = [];
   tabCleanup?.(); tabCleanup = null;
   ['#lounge', '#lgStatus', '#lgTop'].forEach((s) => $(s)?.remove());
+  delete document.body.dataset.season; sceneKey = '';
 }
 
 function safe(f) { try { f(); } catch (e) { D14.logError('Lounge', e); } }
@@ -100,7 +114,22 @@ function drawHead(h) {
   const n = new Date();
   h.querySelector('.lg-time').textContent = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
   const cd = countdown(n);
-  const dateTxt = `<b>${n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })} · KW ${isoWeek(n)}</b>${cd ? `<small>${cd}</small>` : ''}`;
+  const dLine = `${n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })} · KW ${isoWeek(n)}`;
+  let dateTxt = `<b>${dLine}</b>${cd ? `<small>${cd}</small>` : ''}`;
+  if (isPro()) {
+    const se = season(n);
+    document.body.dataset.season = se;
+    const out = localStorage.getItem(CANDLE_KEY) === dayKey(n);
+    const S = sceneFor(se, n, { candlesOut: out });
+    if (S.big) dateTxt = `<b class="lg-big">${S.big}</b><small>${dLine}</small>`;
+    else dateTxt = `<b>${dLine}</b>${(se === 'advent' ? cd : S.sub || cd) ? `<small>${se === 'advent' ? cd : S.sub || cd}</small>` : ''}`;
+    const key = `${se}|${out}|${S.extra || ''}|${n.getHours()}`;
+    if (key !== sceneKey) {
+      sceneKey = key;
+      h.querySelector('.lg-bg').innerHTML = S.bg || '';
+      h.querySelector('.lg-mid').innerHTML = `<div class="lg-artslot">${S.art || ''}</div>${S.extra || ''}`;
+    }
+  } else if (sceneKey) { sceneKey = ''; h.querySelector('.lg-bg').innerHTML = ''; h.querySelector('.lg-mid').innerHTML = ''; }
   const dEl = h.querySelector('.lg-date'); if (dEl.innerHTML !== dateTxt) dEl.innerHTML = dateTxt;
   const e = nextEvent();
   const nx = e ? `<small>Als Nächstes</small><b>${esc(e.title)}</b><small>${e.i === 0 ? 'heute' : dayShort(e.d)}${e.time ? ', ' + e.time : ''}${e.i > 1 ? ` · in ${e.i} Tagen` : e.i === 1 ? ' · morgen' : ''}</small>` : '<small>Als Nächstes</small><b class="dim">Keine Termine</b>';
@@ -113,10 +142,29 @@ function drawTabs(h, onSwitch) {
   const w = weekPlay();
   h.querySelector('.lg-tabs').innerHTML = `
     <button data-t="games" class="${tab === 'games' ? 'on' : ''}">Spiele</button>
-    <button data-t="gallery" class="${tab === 'gallery' ? 'on' : ''}">Screenshots</button>
+    <button data-t="gallery" class="${tab === 'gallery' ? 'on' : ''}">Screenshots${shots.n ? ` <em class="lg-cnt">${shots.n} neu</em>` : ''}</button>
     <button data-t="streams" class="${tab === 'streams' ? 'on' : ''}">Streams${live ? ` <em>${live} live</em>` : ''}</button>
+    ${tab === 'spotify' ? '<button data-t="spotify" class="on">Playlists</button>' : ''}
     <span class="lg-hint">${w ? `${fmtDur(w)} diese Woche` : ''}${tab === 'games' ? ' <kbd>←</kbd><kbd>→</kbd> wählen <kbd>↵</kbd> starten' : ''}</span>`;
-  h.querySelectorAll('.lg-tabs [data-t]').forEach((b) => (b.onclick = () => { tab = b.dataset.t; drawTabs(h, onSwitch); onSwitch(); }));
+  h.querySelectorAll('.lg-tabs [data-t]').forEach((b) => (b.onclick = () => { tab = b.dataset.t; if (tab === 'gallery') { localStorage.setItem(SHOTS_KEY, String(Date.now())); shots.n = 0; } drawTabs(h, onSwitch); onSwitch(); }));
+}
+
+async function loadShots(done) {
+  try {
+    const items = (await invoke('list_media', { extra: settings.gallery.dirs, steamDir: settings.steam.dir || null, limit: 120 })) || [];
+    let seen = +localStorage.getItem(SHOTS_KEY) || 0;
+    if (!seen) { seen = Date.now(); localStorage.setItem(SHOTS_KEY, String(seen)); }
+    shots = { n: items.filter((m) => (m.modified || 0) > seen).length, at: Date.now() };
+  } catch { shots = { n: 0, at: Date.now() }; }
+  done();
+}
+function friendPlaying(g) {
+  const nm = g.name.toLowerCase();
+  const match = (x) => { x = String(x || '').toLowerCase(); return x && (x.includes(nm) || nm.includes(x)); };
+  const m = (state.discord.server?.members || []).find((x) => match(x.game?.name));
+  if (m) return `${m.username} spielt gerade`;
+  const f = feed.list.find((x) => !x.self && isFresh(x) && match(x.g));
+  return f ? `${f.n} spielt gerade` : '';
 }
 
 // ---------------------------------------------------------------- Buehne: Spiele / Screenshots / Streams
@@ -125,6 +173,7 @@ function gameSub(g) {
   const t = todayPlay(g.id);
   if (t) parts.push(`${fmtDur(t)} heute`);
   if (state.running[g.id]) parts.push('läuft gerade');
+  const fp = friendPlaying(g); if (fp) parts.push(fp);
   const txt = `${g.name} ${g.args || ''}`.toLowerCase();
   if (/league/.test(txt) && state.league) { const e = (state.league.entries || []).find((x) => x.queueType === 'RANKED_SOLO_5x5'); if (e) parts.push(`${D14.TIER_DE[e.tier] || e.tier} ${e.rank} · ${e.leaguePoints} LP`); }
   if (/valorant/.test(txt) && state.valorant?.rank) parts.push(`${state.valorant.rank.name}`);
@@ -134,7 +183,7 @@ function drawStage(h, launchGame) {
   const st = h.querySelector('.lg-stage');
   tabCleanup?.(); tabCleanup = null;
   if (tab !== 'games') {
-    st.innerHTML = `<div class="lg-embed"><div class="card-head" hidden><span class="title"></span><div class="actions"></div></div><div class="card-body"></div></div>`;
+    st.innerHTML = `<div class="lg-embed"><div class="card-head" ${tab === 'spotify' ? '' : 'hidden'}><span class="title"></span><div class="actions"></div></div><div class="card-body"></div></div>`;
     const impl = WIDGET_IMPL[tab];
     if (impl) tabCleanup = impl.mount(st.querySelector('.card-body'), st.querySelector('.card-head'), { full: false }) || null;
     return;
@@ -145,7 +194,7 @@ function drawStage(h, launchGame) {
   st.innerHTML = `<div class="lg-row">${list.map((g, i) => `
     <button class="lg-game ${i === sel ? 'sel' : ''}" data-i="${i}" style="--gc:${esc(g.color || '#555')}">
       <span class="lg-num">${i + 1}</span>
-      <span class="lg-art">${tileArt(g, i === sel)}</span>
+      <span class="lg-art">${isPro() && !settings.pro.logos ? gameArt(g, i === sel) : tileArt(g, i === sel)}</span>
       ${state.running[g.id] ? '<span class="lg-run">läuft</span>' : ''}
       <span class="lg-name">${esc(g.name)}</span>
       ${i === sel ? `<span class="lg-sub">${esc(gameSub(g))}</span><span class="lg-play" data-play>${icon('play')} Spielen</span>` : ''}
@@ -200,13 +249,15 @@ function drawMusic(c) {
       <div class="lg-mtxt"><b>${esc(m.title)}</b><small>${esc([m.artist, m.album].filter(Boolean).join(' · '))}</small>
         <div class="lg-prog"><i style="width:${pct}%"></i></div><div class="lg-times"><span class="lg-pos">${t(pos)}</span><span>${m.duration ? t(m.duration) : ''}</span></div>
         <div class="lg-ctrl"><button data-a="prev">${icon('prev')}</button><button data-a="toggle" class="on">${icon(m.playing ? 'pause' : 'play')}</button><button data-a="next">${icon('next')}</button></div></div></div>
-    ${a ? `<div class="lg-vol"><button data-mute title="Stumm">${icon(a.muted ? 'mute' : 'volume')}</button><span>${esc((a.devices || []).find((d) => d.default)?.name || 'Lautsprecher')}</span><input type="range" min="0" max="100" value="${vol}"><em>${vol} %</em></div>` : ''}`;
+    ${a ? `<div class="lg-vol"><button data-mute title="Stumm">${icon(a.muted ? 'mute' : 'volume')}</button><span>${esc((a.devices || []).find((d) => d.default)?.name || 'Lautsprecher')}</span><input type="range" min="0" max="100" value="${vol}"><em>${vol} %</em>${WIDGET_IMPL.spotify ? '<button class="lg-pl" data-pl>☰ Playlists</button>' : ''}</div>` : ''}`;
   c.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => mediaControl(b.dataset.a)));
   const r = c.querySelector('input[type=range]');
   if (r) {
     r.oninput = () => { c.querySelector('.lg-vol em').textContent = r.value + ' %'; };
     r.onchange = async () => { await invoke('set_volume', { level: +r.value / 100 }).catch(() => {}); pollAudio(); };
   }
+  const pl = c.querySelector('[data-pl]');
+  if (pl) pl.onclick = () => { tab = 'spotify'; const h = $('#lounge'); drawTabs(h, () => drawStage(h, launchGameRef)); drawStage(h, launchGameRef); };
   const mu = c.querySelector('[data-mute]');
   if (mu) mu.onclick = async () => { await invoke('set_mute', { mute: !a.muted }).catch(() => {}); pollAudio(); };
 }
@@ -214,7 +265,8 @@ function drawMusic(c) {
 function drawToday(c) {
   const w = state.weather;
   const now = new Date();
-  let html = `<div class="lg-ct"><b>Heute</b><small>${esc(settings.weather.city || '')}</small></div>`;
+  const sunset = w?.daily?.sunset?.[0]?.slice(11);
+  let html = `<div class="lg-ct"><b>Heute</b><small>${esc(settings.weather.city || '')}${isPro() && sunset ? ` · Sonnenuntergang ${sunset}` : ''}</small></div>`;
   if (w) {
     const wi = weatherInfo(w.current.weather_code, w.current.is_day);
     const D = w.daily;
@@ -229,6 +281,10 @@ function drawToday(c) {
   const open = todos.filter((t) => !t.done).slice(0, 2);
   const done = todos.filter((t) => t.done).slice(0, Math.max(0, 2 - open.length));
   if (open.length || done.length) html += `<div class="lg-todo">${[...open, ...done].map((t) => `<label class="${t.done ? 'done' : ''}"><input type="checkbox" data-t="${esc(t.id)}" ${t.done ? 'checked' : ''}><span>${esc(t.text)}</span></label>`).join('')}</div>`;
+  if (isPro()) {
+    const hs = habits.list.map((x) => [x, habitStreak(x)]).filter(([, n]) => n > 0).slice(0, 3);
+    if (hs.length) html += `<div class="lg-hab">${hs.map(([x, n]) => `<span>${esc(x.name)} ${n} ${n === 1 ? 'Tag' : 'Tage'}</span>`).join('')}</div>`;
+  }
   const note = notes[0];
   if (note?.text) html += `<button class="lg-link" data-note>Notiz: ${esc(note.title || 'Notiz')} ${icon('chevR')}</button>`;
   c.innerHTML = html;
@@ -241,7 +297,19 @@ function drawToday(c) {
   if (nb) nb.onclick = () => window.dispatchEvent(new CustomEvent('show-page', { detail: 'notes' }));
 }
 
+function drawYear(c) {
+  const y = new Date().getFullYear(), Y = yearStats(y);
+  const max = Y.top[0]?.s || 1;
+  c.innerHTML = `<div class="lg-ct"><b>Dein Spielejahr ${y}</b><small>1.1. bis heute</small></div>
+    <div class="lg-yr"><div><small>Gesamt</small><b>${Math.round(Y.total / 3600)} h</b></div><div><small>Bester Tag</small><b>${Y.best ? fmtH(Y.best.s) : '–'}</b></div></div>
+    ${Y.top.length ? `<div class="lg-top4">${Y.top.map((g, i) => `<small>${i + 1}</small><span>${esc(g.n)}</span><i><u style="width:${Math.round((g.s / max) * 100)}%"></u></i><small>${Math.round(g.s / 3600)} h</small>`).join('')}</div>` : '<div class="lg-empty">Noch keine Spielzeit erfasst. Die App zählt automatisch, wenn deine Spiele laufen.</div>'}
+    ${Y.monthTop ? `<div class="lg-empty">Meistgespielt im ${new Date().toLocaleDateString('de-DE', { month: 'long' })}: ${esc(Y.monthTop)}</div>` : ''}
+    <button class="lg-link" data-stat>Ganze Statistik öffnen ${icon('chevR')}</button>`;
+  c.querySelector('[data-stat]').onclick = () => window.dispatchEvent(new CustomEvent('show-page', { detail: 'stats' }));
+}
+
 function drawRanked(c) {
+  if (isPro() && document.body.dataset.season === 'newyear') return drawYear(c);
   const V = state.valorant, L = state.league;
   let html = `<div class="lg-ct"><b>Ranked</b><small>${[V && 'Valorant', L && 'LoL'].filter(Boolean).join(' · ')}</small></div>`;
   if (V?.rank) {
@@ -263,7 +331,23 @@ function drawRanked(c) {
   if (nu) nu.onclick = () => invoke('launch', { target: nu.dataset.url, args: '' });
 }
 
+function drawWishes(c) {
+  const W = feed.wishes || [];
+  let html = `<div class="lg-ct"><b>Glückwünsche</b><small>Freunde${W.length ? ` · ${W.length} neu` : ''}</small></div>`;
+  if (!W.length && !friendsActive()) html += `<div class="lg-empty">Richte unter Einstellungen → Freunde den Gruppen-Code ein. Dann sehen deine Freunde in der App, dass du Geburtstag hast, und ihre Glückwünsche landen hier.</div>`;
+  else if (!W.length) html += `<div class="lg-empty">Noch keine Glückwünsche. Deine Freunde sehen in ihrer App, dass du heute Geburtstag hast.</div>`;
+  else html += `<div class="lg-wish">${W.slice(0, 4).map((x, i) => `<span class="lg-av">${esc(x.n[0] || '?')}</span><b>${esc(x.n)}</b><small>${new Date(x.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</small><span class="lg-wt">${esc(x.w)}</span><button class="lg-rep" data-rep="${i}">Antworten</button>`).join('')}</div>`;
+  c.innerHTML = html;
+  c.querySelectorAll('[data-rep]').forEach((b) => (b.onclick = () => {
+    const x = W[+b.dataset.rep];
+    b.outerHTML = `<form class="add-row lg-repf"><input class="grow" maxlength="200" value="Danke, ${esc(x.n)}!"><button class="btn small primary">Senden</button></form>`;
+    const f = c.querySelector('.lg-repf'); f.querySelector('input').focus();
+    f.onsubmit = async (e) => { e.preventDefault(); try { await sendWish(x.i, f.querySelector('input').value); toast('Gesendet'); drawWishes(c); } catch (err) { toast(String(err.message || err), true); } };
+  }));
+}
+
 function drawDiscord(c) {
+  if (isPro() && document.body.dataset.season === 'birthday') { if (!c.querySelector('.lg-repf')) drawWishes(c); return; }
   const dc = state.discord;
   const srv = dc.server && !dc.error ? dc.server : null;
   const mem = srv ? (srv.members || []) : [];
@@ -272,9 +356,11 @@ function drawDiscord(c) {
   else html += `<div class="lg-empty">${settings.discordServer ? esc(dc.error || 'Server wird geladen …') : 'Trag unter Einstellungen → Discord deine Server-ID ein, dann siehst du hier, wer online ist.'}</div>`;
   const live = state.streams.filter((s) => s.live).slice(0, 3);
   if (live.length) html += `<div class="lg-sub2">Live ${live.length}</div><div class="lg-mem">${live.map((s) => `<div class="lg-stream" data-url="${esc(s.url)}"><span class="lg-av">${esc((s.name || '?')[0])}</span><span>${esc(s.name)}</span><small>${esc(s.game || '')}</small>${s.viewers ? `<small class="mono">${Number(s.viewers).toLocaleString('de-DE')}</small>` : ''}</div>`).join('')}</div>`;
-  html += `<button class="lg-link" data-open>Discord öffnen ${icon('chevR')}</button>`;
+  const inv = srv?.instant_invite && /^https:\/\/discord\.(com|gg)\//.test(srv.instant_invite) ? srv.instant_invite : '';
+  html += inv ? `<button class="lg-link" data-inv="${esc(inv)}">Sprachkanal beitreten ${icon('chevR')}</button>` : `<button class="lg-link" data-open>Discord öffnen ${icon('chevR')}</button>`;
   c.innerHTML = html;
-  c.querySelector('[data-open]').onclick = () => invoke('launch', { target: 'discord://', args: '' }).catch(() => toast('Discord konnte nicht geöffnet werden', true));
+  const ib = c.querySelector('[data-inv]'); if (ib) ib.onclick = () => invoke('launch', { target: ib.dataset.inv, args: '' });
+  const ob = c.querySelector('[data-open]'); if (ob) ob.onclick = () => invoke('launch', { target: 'discord://', args: '' }).catch(() => toast('Discord konnte nicht geöffnet werden', true));
   c.querySelectorAll('.lg-stream').forEach((s) => (s.onclick = () => invoke('launch', { target: s.dataset.url, args: '' })));
 }
 
